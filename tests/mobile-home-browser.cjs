@@ -1,6 +1,33 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');fs.mkdirSync('test-results/home',{recursive:true});
+
+async function verifyStartup(page,url,device){
+ let release;
+ const panoramaReady=new Promise(resolve=>{release=resolve;});
+ await page.route('**/menu/panorama_0.png',async route=>{await panoramaReady;await route.continue();},{times:1});
+ try{
+  await page.goto(url,{waitUntil:'domcontentloaded'});
+  await page.locator('#startup-logo').evaluate(img=>img.decode());
+  await page.waitForFunction(()=>document.querySelector('#startup-progress').value===2,null,{timeout:90_000});
+  assert(await page.locator('#startup').isVisible());
+  assert(await page.locator('#home-worlds').isHidden(),'The title menu stays hidden while its panorama loads');
+  const logo=await page.locator('#startup-logo').boundingBox(),{width,height}=page.viewportSize();
+  assert(Math.abs(logo.x+logo.width/2-width/2)<1&&Math.abs(logo.y+logo.height/2-height/2)<1,'The startup logo is centered');
+  assert(logo.width>=width*.6&&Math.abs(logo.width/logo.height-999/297)<.01,'The startup logo stays prominent and proportional');
+  await page.screenshot({path:`test-results/home/startup-${device}.png`});
+ }finally{release();}
+ await page.waitForFunction(()=>window.mcViewer,null,{timeout:90_000});
+ assert(await page.locator('#startup').isHidden());
+ assert(await page.locator('#home-worlds').isVisible());
+}
+
+function assertLanguageAlignment(language,settings){
+ assert(Math.abs(language.y-settings.y)<1&&Math.abs(language.height-settings.height)<1,'Language and Options align vertically');
+ const gap=settings.x-language.x-language.width;
+ assert(gap>=0&&gap<=16,'Language is directly to the left of Options');
+}
+
 (async()=>{
  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome',headless:true});
  try{
@@ -12,7 +39,7 @@ const fs=require('node:fs');fs.mkdirSync('test-results/home',{recursive:true});
    localStorage.setItem('world-settings',JSON.stringify({volume:0,effects:0}));
    Object.defineProperty(HTMLElement.prototype,'requestFullscreen',{value:()=>Promise.reject(new Error('Emulated unsupported fullscreen')),configurable:true});
   });
-  await mobile.goto(url);await mobile.waitForFunction(()=>window.mcViewer,{timeout:90000});
+  await verifyStartup(mobile,url,'mobile');
   await mobile.locator('#home-settings').tap();await mobile.locator('#settings-menu').waitFor({state:'visible',timeout:5000});await mobile.locator('#settings-back').tap();
   const labels=()=>mobile.locator('#home-worlds').innerText();
   assert.equal(await labels(),'Play');assert.equal(await mobile.locator('#home-settings').innerText(),'Settings');
@@ -28,6 +55,7 @@ const fs=require('node:fs');fs.mkdirSync('test-results/home',{recursive:true});
    });
    assert(layout.every(r=>r.inside),`${name}: ${JSON.stringify(layout)}`);
    const box=id=>layout.find(r=>r.selector===id),play=box('#home-worlds'),settings=box('#home-settings'),samples=box('#home-samples'),doll=box('#home-player');
+   assertLanguageAlignment(box('#home-language'),settings);
    const skin=box('#home-skin');assert(Math.abs(doll.x+doll.width/2-skin.x-skin.width/2)<1&&doll.bottom<skin.y,`${name}: Steve is centered above Skin`);
    assert(box('.title-logo').bottom<=play.y,`${name}: Logo does not overlap Play`);
    const logo=await mobile.locator('#home-logo').evaluate(img=>{const r=img.getBoundingClientRect();return {width:img.naturalWidth,height:img.naturalHeight,ratio:r.width/r.height};});
@@ -54,11 +82,12 @@ const fs=require('node:fs');fs.mkdirSync('test-results/home',{recursive:true});
   await mobile.screenshot({path:'test-results/home/japanese.png'});
   await mobile.locator('#home-worlds').tap();await mobile.locator('#map-menu').waitFor({state:'visible'});await mobile.locator('#worlds-back').tap();
   await mobile.locator('#home-samples').tap();await mobile.locator('#maps [role=option]').first().waitFor({timeout:60000});assert.equal(await mobile.locator('#maps [role=option]').count(),14);
-  const desktop=await browser.newPage({viewport:{width:960,height:540}});await desktop.clock.setFixedTime(new Date('2026-10-12T12:00:00+09:00'));await desktop.goto(url);await desktop.waitForFunction(()=>window.mcViewer,{timeout:90000});
+  const desktop=await browser.newPage({viewport:{width:960,height:540}});await desktop.clock.setFixedTime(new Date('2026-10-12T12:00:00+09:00'));await verifyStartup(desktop,url,'desktop');
   assert.equal(await desktop.locator('#home-worlds').innerText(),'Select World');assert.equal(await desktop.locator('#home-settings').innerText(),'Options...');assert.equal(await desktop.locator('#home-player').isVisible(),false);
   assert.equal(await desktop.locator('.title-logo img').count(),1);assert.equal(await desktop.locator('.title-logo h1').count(),0);
   assert.equal(await desktop.locator('#home-logo').evaluate(img=>new URL(img.src).pathname),'/menu/logo.png');
   const desktopLogo=await desktop.locator('.title-logo').boundingBox(),desktopPlay=await desktop.locator('#home-worlds').boundingBox();assert(desktopLogo.y+desktopLogo.height<=desktopPlay.y,'Desktop logo does not overlap buttons');
+  assertLanguageAlignment(await desktop.locator('#home-language').boundingBox(),await desktop.locator('#home-settings').boundingBox());
   const desktopTexture=await desktop.locator('#home-worlds').evaluate(button=>getComputedStyle(button).borderImageSource),mobileTexture=await mobile.locator('#home-worlds').evaluate(button=>getComputedStyle(button).borderImageSource);
   assert.equal(new URL(mobileTexture.match(/url\(["']?(.*?)["']?\)/)[1]).pathname,new URL(desktopTexture.match(/url\(["']?(.*?)["']?\)/)[1]).pathname,'Home uses the same button texture on phone and desktop');
   await desktop.screenshot({path:'test-results/home/desktop.png'});
@@ -70,6 +99,6 @@ const fs=require('node:fs');fs.mkdirSync('test-results/home',{recursive:true});
    }
    await mobile.screenshot({path:`test-results/home/logo-${season}.png`});
   }
-  assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);console.log(JSON.stringify({home:true,viewports:5,playerAboveSkin:true,seasonalLogos:true,nativeTextures:true,rotatingPlayer:true,menuActions:true,japanese:true,desktop:true,errors,bad}));
+  assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);console.log(JSON.stringify({home:true,startup:true,languageAlignment:true,viewports:5,playerAboveSkin:true,seasonalLogos:true,nativeTextures:true,rotatingPlayer:true,menuActions:true,japanese:true,desktop:true,errors,bad}));
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

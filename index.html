@@ -24,10 +24,31 @@
   <meta name="twitter:image" content="https://mcv.riyo.me/og-image.png" />
   <meta name="twitter:image:alt" content="Minecraft World Viewer Home screen with the logo and world selection menu." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <style>
+    #menus[aria-busy="true"] { visibility: hidden; }
+    #startup { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; background: #1c1c1b; color: #f2eee7; }
+    #startup[hidden] { display: none; }
+    #startup-logo { display: block; width: min(88vw, 1200px, 145dvh); height: auto; }
+    #startup-progress, #startup-error { position: absolute; bottom: max(12%, env(safe-area-inset-bottom)); }
+    #startup-progress { appearance: none; width: min(65vw, 440px); height: 8px; padding: 2px; border: 1px solid #e7e2d7; background: transparent; }
+    #startup-progress::-webkit-progress-bar { background: transparent; }
+    #startup-progress::-webkit-progress-value { background: #f2eee7; }
+    #startup-progress::-moz-progress-bar { background: #f2eee7; }
+    #startup-error { width: min(88vw, 440px); text-align: center; }
+    #startup-error p { margin: 0 0 12px; }
+  </style>
 </head>
 <body>
+  <div id="startup">
+    <img id="startup-logo" src="/menu/logo.png" width="999" height="297" fetchpriority="high" alt="Minecraft World Viewer" />
+    <progress id="startup-progress" max="4" value="0" aria-label="Loading assets..."></progress>
+    <div id="startup-error" hidden>
+      <p role="alert">Could not start the viewer.</p>
+      <button id="startup-retry">Reload</button>
+    </div>
+  </div>
   <canvas id="world" tabindex="-1" aria-label="3D World"></canvas>
-  <div id="menus"><p>Loading assets...</p></div>
+  <div id="menus" inert aria-busy="true"></div>
   <div id="hud" hidden aria-hidden="true"><div class="crosshair"></div><div id="hotbar"></div><div id="debug" hidden></div><div id="water-overlay"></div></div>
   <div id="inventory-screen" hidden>
     <section id="inventory-panel" role="dialog" aria-modal="true" aria-label="Inventory">

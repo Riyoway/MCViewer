@@ -233,6 +233,8 @@ export const translations:Record<string,[string,string,string,string]>={
   "Sneak":["スニーク","潜行","潛行","웅크리기"],
   "Perspective":["視点切り替え","切换视角","切換視角","시점 전환"],
   "Touch button textures:":["タッチボタンのテクスチャ：","触摸按钮纹理：","觸控按鈕材質：","터치 버튼 텍스처:"],
+  'Could not start the viewer.':['ビューアを起動できませんでした。','无法启动查看器。','無法啟動檢視器。','뷰어를 시작할 수 없습니다.'],
+  'Reload':['再読み込み','重新加载','重新載入','새로고침'],
   'Invite link or room code':['招待リンクまたはルームコード','邀请链接或房间码','邀請連結或房間代碼','초대 링크 또는 방 코드'],
   'Invite link':['招待リンク','邀请链接','邀請連結','초대 링크'],
   'Copy invite link':['招待リンクをコピー','复制邀请链接','複製邀請連結','초대 링크 복사'],

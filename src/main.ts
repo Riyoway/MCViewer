@@ -48,11 +48,11 @@ $('menus').innerHTML=menuMarkup;
 function refreshHomeLogo(){const image=$<HTMLImageElement>('home-logo'),source=`${import.meta.env.BASE_URL}menu/${seasonalLogo()}`;if(image.getAttribute('src')!==source)image.src=source;}
 refreshHomeLogo();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshHomeLogo();});
-$('menus').inert=true;$('menus').setAttribute('aria-busy','true');
 document.body.classList.add('panorama-menu');
 document.title='Minecraft World Viewer';
 const panoramaShade=document.createElement('div');panoramaShade.id='panorama-shade';$('world').after(panoramaShade);
 const canvas=$<HTMLCanvasElement>('world'),enter=$<HTMLButtonElement>('enter'),loading=$('loading');
+const startupProgress=$<HTMLProgressElement>('startup-progress');
 // The old bob option defaulted on; the revised option starts off without resetting other settings.
 const defaults={gamma:50,legacy:true,view:touchDevice()?3:6,fov:70,resolution:720,mipmap:true,viewBobbing:false,clouds:true,sensitivity:100,volume:50,effects:70,cycle:true,minutes:20,weather:'clear' as WeatherMode,weatherIntensity:100,weatherCycle:false,weatherMinutes:10,...touchDefaults};
 const config={...defaults};
@@ -68,6 +68,7 @@ function menu(id:string){if(id==='home-menu')refreshHomeLogo();ui=id;touch?.setS
 function report(cause:unknown){console.warn('[World Viewer]',cause instanceof Event?'Unable to load an image.':cause);}
 async function init() {
   const preferred=savedLanguage();await loadLanguage('en');bindLanguage(document.body);if(preferred!=='en'){try{await loadLanguage(preferred);renderLanguage(document.body);}catch(cause){report(cause);}}
+  startupProgress.value=1;
   $<HTMLInputElement>('world-name').value=t('New World');
   $('world-name').addEventListener('input',()=>{defaultWorldName=false;});
   const renderer=createRenderer(canvas),viewRenderer=new ViewModelRenderer(),consoleGamma=new ConsoleGamma(document.body),scene=new Scene(),camera=new PerspectiveCamera(70,innerWidth/innerHeight,.05,350);
@@ -77,11 +78,14 @@ async function init() {
   const skins=new SkinManager(assets,model,(texture,slim)=>mobileHome.setSkin(texture,slim));await skins.restore();
   const hud=await Hud.create(assets);let lastWorldError='',lastAudioError='';
   hud.setLanguage();
+  startupProgress.value=2;
   audio.sources.menu=new URL(`${import.meta.env.BASE_URL}menu/menu.ogg`,location.href).href;audio.sounds.ui_click=[new URL(`${import.meta.env.BASE_URL}menu/click.ogg`,location.href).href];audio.select('menu');
   $('menus').addEventListener('click',event=>{const button=(event.target as HTMLElement).closest('button');if(button&&!button.disabled)void audio.start().then(()=>audio.effect('ui_click',.25,1)).catch(()=>{/* A later trusted click can resume audio. */});});
   const panorama=new Panorama(),store=new WorldStore(),resourcePack=new ResourcePack(assets),samples=structuredClone(assets.manifest.worlds),records=new Map<string,SavedWorld>();
   let listMode:'samples'|'local'='local',helpReturn='home-menu',packReturn='settings-menu',pendingImport:ImportedWorld|undefined,importFiles:LocalFile[]=[],importPack:LocalFile|undefined,materialQueue:Promise<unknown>=Promise.resolve();
-  const bitmap=new MinecraftText();void bitmap.start($('menus')).catch(()=>{/* fallback to readable browser text */});await panorama.load();
+  const bitmap=new MinecraftText();
+  await Promise.all([panorama.load(),bitmap.start($('menus')).catch(()=>{/* fallback to readable browser text */})]);
+  startupProgress.value=3;
   const held=new HeldItem(assets),outline=new BlockOutline(),debris=new BlockParticles(assets);camera.add(held.root);scene.add(outline.mesh,debris.root);
   const listUrls:string[]=[];
   async function refreshList(mode=listMode){
@@ -670,7 +674,17 @@ async function init() {
     else if(ui==='map-menu'&&event.target instanceof HTMLElement&&!event.target.closest('input,select')){const buttons=[...document.querySelectorAll<HTMLButtonElement>('[data-world]')];if(event.code==='ArrowDown'||event.code==='ArrowUp'){event.preventDefault();const index=buttons.findIndex(b=>b.dataset.world===selected),next=buttons[Math.max(0,Math.min(buttons.length-1,index+(event.code==='ArrowDown'?1:-1)))];if(next){selectEntry(next.dataset.world!);next.focus();next.scrollIntoView({block:'nearest'});}}else if(event.code==='Enter'&&selected&&event.target.id!=='enter')void openSelected();}
   });
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();pause();report('Rendering was interrupted. Please reload the page.');});
-  applySettings();let last=performance.now(),elapsed=0,frames=0,fps=0,fpsTime=0,stepPosition:number[]|null=null,stepDistance=0,wasGrounded=false;
+  applySettings();
+  await refreshList();menu('home-menu');
+  let focusInvite=false;
+  if(location.hash.startsWith('#join=')){
+    const key=keyFromLink(location.href);openMultiplayer();
+    history.replaceState(history.state,'',location.pathname+location.search);
+    if(key){$<HTMLInputElement>('room-code-input').value=key;focusInvite=true;}
+    else showRoomError();
+  }
+  await $<HTMLImageElement>('home-logo').decode().catch(()=>{});
+  let firstFrame=true,last=performance.now(),elapsed=0,frames=0,fps=0,fpsTime=0,stepPosition:number[]|null=null,stepDistance=0,wasGrounded=false;
   renderer.setAnimationLoop(time=>{
     const dt=Math.min((time-last)/1000,.1);last=time;if(document.hidden)return;
     elapsed+=dt;assets.time.value=elapsed;touch?.update();
@@ -697,16 +711,17 @@ async function init() {
     if(inWater){fog.color.set(sky.environment?.water_fog_color??'#20417b');fog.near=0;fog.far=sky.environment?.water_fog_distance??24;}
     audio.weather(weather.consumeRainSounds(),camera,!!player?.active&&worldReady&&!inWater);
     if(document.body.classList.contains('panorama-menu'))panorama.render(renderer,dt);else {renderer.render(scene,camera);if(player?.active&&player.perspective===0)viewRenderer.render(renderer,camera);}if(ui==='home-menu'||ui==='skin-menu')mobileHome.render(renderer,dt);frames++;fpsTime+=dt;if(fpsTime>1){fps=Math.round(frames/fpsTime);frames=0;fpsTime=0;}
+    if(firstFrame){
+      firstFrame=false;startupProgress.value=startupProgress.max;
+      $('startup').hidden=true;$('menus').removeAttribute('aria-busy');
+      if(focusInvite)$('join-room').focus();
+      if(new URLSearchParams(location.search).has('debug'))Object.defineProperty(window,'mcViewer',{configurable:true,get:()=>({touch,player,world,renderer,viewRenderer,mobileHome,skins,scene,camera,assets,sky,audio,weather,hud,config,controls,held,outline,debris,store,resourcePack,records,presence,attachMpChannel,mpGate:()=>mpGate,gateJoinWorld})});
+    }
     if(ui==='world-settings-menu'){$<HTMLInputElement>('time').value=String(sky.time);updateTime();}
     if(debug&&player&&world)$('debug').textContent=`${fps} FPS\nXYZ ${player.position.map(n=>n.toFixed(1)).join(' / ')}\n${world.data.name}\n${t(player.movement.flying?'Flying':player.movement.swimming?'Swimming':'Walking')}`;
   });
-  await refreshList();menu('home-menu');$('menus').inert=false;$('menus').removeAttribute('aria-busy');
-  if(location.hash.startsWith('#join=')){
-    const key=keyFromLink(location.href);openMultiplayer();
-    history.replaceState(history.state,'',location.pathname+location.search);
-    if(key){$<HTMLInputElement>('room-code-input').value=key;$('join-room').focus();}
-    else showRoomError();
-  }
-  if(new URLSearchParams(location.search).has('debug'))Object.defineProperty(window,'mcViewer',{configurable:true,get:()=>({touch,player,world,renderer,viewRenderer,mobileHome,skins,scene,camera,assets,sky,audio,weather,hud,config,controls,held,outline,debris,store,resourcePack,records,presence,attachMpChannel,mpGate:()=>mpGate,gateJoinWorld})});
 }
-void init().catch(report);
+void init().catch(cause=>{
+  report(cause);startupProgress.hidden=true;$('startup-error').hidden=false;
+  const retry=$<HTMLButtonElement>('startup-retry');retry.onclick=()=>location.reload();retry.focus();
+});
