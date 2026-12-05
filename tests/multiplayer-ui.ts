@@ -16,12 +16,14 @@ for (const id of ['mp-world', 'create-room', 'join-room', 'room-code-input', 'ro
 assert(!markup.includes('id="create-room" disabled'), 'create-room must be enabled');
 assert(!markup.includes('id="join-room" disabled'), 'join-room must be enabled');
 assert(markup.indexOf('id="mp-world"') < markup.indexOf('id="room-code-input"'), 'world picker must precede room code');
+assert.match(markup,/<button id="mp-world"[^>]+aria-controls="mp-world-menu"/, 'world picker opens a viewer menu');
+assert.match(markup,/<div id="mp-world-list" class="world-list" role="listbox"/, 'multiplayer reuses the world list layout');
 assert(markup.includes('<p id="room-code"'), 'room code must stay Minecraft-styled text (no native fields)');
 assert(/room-menu"[^]*<h1>Room code<\/h1><div class="import-fields">/.test(markup), 'room fields must sit in the centered column below the title');
 assert(markup.includes('Tap the code to copy it'), 'room must hint that tapping the code copies it');
 assert(/multiplayer-menu"[^]*<h1>Multiplayer<\/h1><div class="import-fields">/.test(markup), 'multiplayer fields must sit below the title (H1 overlay eats clicks)');
 const native = await readFile('src/ui/NativeOptions.ts', 'utf8');
-assert(native.includes("closest('#multiplayer-menu')"), 'the room form must keep its native dropdown and checkbox');
+assert(native.includes("field.id==='manual-connection'"), 'the room form keeps its native checkbox');
 
 const main = await readFile('src/main.ts', 'utf8');
 assert(main.includes('openMultiplayer'), 'missing openMultiplayer接点');

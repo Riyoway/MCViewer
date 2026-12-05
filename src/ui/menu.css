@@ -37,6 +37,8 @@ body.dirt-menu #menus{background:#404040 url('/menu/dirt.png') repeat;background
 #menus .option-button:hover,#menus .option-button:focus-visible{color:#ffffa0}
 
 #multiplayer-menu .import-fields,#room-menu .import-fields{width:min(300px,calc(100% - 24px))}
+#menus #mp-world{width:100%;margin:4px 0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#mp-world-list{bottom:32px}
 #room-menu .import-fields{bottom:34px;overflow-y:auto}
 #room-menu textarea{display:block;width:100%;box-sizing:border-box}
 #multiplayer-menu .import-fields label:has(#manual-connection){display:flex;align-items:center;justify-content:center;gap:4px;min-height:20px;margin-top:4px;cursor:pointer}

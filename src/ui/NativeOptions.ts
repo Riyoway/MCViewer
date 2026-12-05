@@ -19,7 +19,7 @@ export function nativeOptions(root:HTMLElement){
     field.addEventListener('input',update);window.addEventListener('resize',update);refresh.push(update);
   }
   for(const field of root.querySelectorAll<HTMLInputElement|HTMLSelectElement>('select,input[type=checkbox]')){
-    if(field.closest('#multiplayer-menu')) continue; // Room creation uses native form controls.
+    if(field.id==='manual-connection')continue;
     const label=field.closest('label');if(!label)continue;
     const name=label.dataset.optionName??Array.from(label.childNodes).filter(node=>node!==field).map(node=>node.textContent).join('').trim();
     for(const node of [...label.childNodes])if(node!==field)node.remove();

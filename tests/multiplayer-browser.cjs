@@ -23,8 +23,22 @@ async function ready(page,url){
     }
     await ready(host,debugUrl());
     await host.locator('#home-multiplayer').click();
-    await host.locator('#mp-world option').first().waitFor({state:'attached'});
-    const sample=await host.locator('#mp-world').inputValue();
+    const worldButton=host.locator('#mp-world');
+    await worldButton.click();
+    const hostOptions=host.locator('#mp-world-list .world-entry');
+    const selected=host.locator('#mp-world-list .world-entry[aria-selected=true]');
+    const sample=await selected.getAttribute('data-world');
+    assert.equal(await hostOptions.count(),14);
+    assert(await selected.evaluate(option=>document.activeElement===option));
+    const nextWorld=await selected.evaluate(option=>option.nextElementSibling?.dataset.world??option.dataset.world);
+    await host.keyboard.press('ArrowDown');
+    assert.equal(await host.evaluate(()=>document.activeElement.dataset.world),nextWorld);
+    await host.keyboard.press('Escape');
+    assert(await worldButton.evaluate(button=>document.activeElement===button));
+    await worldButton.click();
+    await selected.waitFor();
+    await host.keyboard.press('Enter');
+    await host.locator('#multiplayer-menu').waitFor();
     await host.locator('#create-room').click();
     await host.locator('#copy-invite').waitFor({timeout:30_000});
     await host.locator('#copy-invite').click();
@@ -47,6 +61,11 @@ async function ready(page,url){
     await guest.addInitScript(({sample,edit})=>localStorage.setItem(`world-edits:${sample}`,JSON.stringify({version:1,cells:{[edit.position.join(',')]:null}})),{sample,edit});
     await ready(guest,debugUrl(invite));
     await guest.locator('#multiplayer-menu').waitFor();
+    await guest.locator('#mp-world').tap();
+    const other=guest.locator('#mp-world-list .world-entry').nth(1);
+    const otherName=await other.locator('.world-info p').first().textContent();
+    await other.tap();
+    assert.equal(await guest.locator('#mp-world').textContent(),otherName);
     await guest.locator('#join-room').tap();
     await guest.waitForFunction(()=>!document.querySelector('#room-play').disabled,null,{timeout:35_000});
     await guest.locator('#room-play').tap();
@@ -71,7 +90,8 @@ async function ready(page,url){
       await host.keyboard.press('Escape');
       await host.locator('#change-map').click();
       await host.locator('#home-multiplayer').click();
-      await host.locator('#mp-world').selectOption({label:'Shared ZIP fixture'});
+      await host.locator('#mp-world').click();
+      await host.locator('#mp-world-list .world-entry').filter({hasText:'Shared ZIP fixture'}).click();
       await host.locator('#manual-connection').check();
       await host.locator('#create-room').click();
       await host.waitForFunction(()=>document.querySelector('#signal-offer').value.length>0);
