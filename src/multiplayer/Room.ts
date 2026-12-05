@@ -37,6 +37,7 @@ export function parseRoomCode(code: string): RoomInfo {
 
 /** Shown when the guest cannot open a channel: host gone, stale blob, or blocked network. */
 export const HOST_UNREACHABLE = 'Could not reach the host. Ask for a fresh code and keep the host screen open.';
+export const stunServer={urls:'stun:stun.l.google.com:19302'};
 
 /**
  * Optional relay for networks where peers cannot reach each other directly.
@@ -63,7 +64,7 @@ function resolvePeer(input?: RTCPeerConnection | (() => RTCPeerConnection)): RTC
   const Factory = (globalThis as {RTCPeerConnection?: new (...args: unknown[]) => RTCPeerConnection}).RTCPeerConnection;
   if(!Factory) throw new Error('RTCPeerConnection is unavailable in this environment (browser-only).');
   const servers = defaultIceServers();
-  return new Factory(servers ? {iceServers: servers} : undefined);
+  return new Factory({iceServers:[stunServer,...(servers??[])]});
 }
 
 /**
@@ -88,6 +89,14 @@ export function gatherComplete(peer: Pick<RTCPeerConnection, 'iceGatheringState'
   });
 }
 
+async function finishManualGathering(peer:RTCPeerConnection){
+  try{await gatherComplete(peer);}
+  catch(cause){
+    // A blocked STUN server can leave gathering in progress even when LAN candidates are usable.
+    if(!/^a=candidate:/m.test(peer.localDescription?.sdp??''))throw cause;
+  }
+}
+
 export interface HostRoom {
   code: string;
   /** Base64 offer for manual copy-paste (or auto-exchange). */
@@ -109,7 +118,7 @@ export async function createRoom(opts?: {key?: string; peer?: RTCPeerConnection 
     const channel = peer.createDataChannel('mc', {ordered: true});
     const offer = await peer.createOffer();
     await peer.setLocalDescription(offer);
-    await gatherComplete(peer);
+    await finishManualGathering(peer);
     return {
       code,
       offer: encodeSignal(peer.localDescription ?? offer),
@@ -132,7 +141,7 @@ export interface GuestRoom {
   key: string;
   /** Base64 answer to hand back to the host. */
   answer: string;
-  channel: RTCDataChannel;
+  channel: Promise<RTCDataChannel>;
   peer: RTCPeerConnection;
 }
 
@@ -152,31 +161,19 @@ export async function joinRoom(code: string, offer: string, peer?: RTCPeerConnec
   const remote = decodeSignal<RTCSessionDescriptionInit>(offer);
   if(!remote || remote.type !== 'offer' || typeof remote.sdp !== 'string') throw wrongBlob('host');
   const connection = resolvePeer(peer);
-  const failFast = (): void => { clearTimeout(timer); timer = undefined; rejectOpen(new Error(HOST_UNREACHABLE)); };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let rejectOpen!: (cause: Error) => void;
-  const channel = new Promise<RTCDataChannel>((resolve, reject) => {
-    rejectOpen = reject;
-    timer = setTimeout(() => failFast(), 15000);
-    connection.ondatachannel = event => {
-      clearTimeout(timer);
-      timer = undefined;
-      resolve(event.channel);
-    };
-    // ICE already knows the path is dead: fail now instead of waiting out the timer.
-    connection.oniceconnectionstatechange = () => { if(connection.iceConnectionState === 'failed') failFast(); };
+  // The remote channel arrives only after the host installs our answer and SCTP opens.
+  const channel = new Promise<RTCDataChannel>((resolve,reject) => {
+    connection.ondatachannel=event=>resolve(event.channel);
+    connection.oniceconnectionstatechange=()=>{if(connection.iceConnectionState==='failed')reject(new Error(HOST_UNREACHABLE));};
   });
-  const forgetIceWatch = (): void => { connection.oniceconnectionstatechange = null; };
+  void channel.catch(()=>{/* The UI observes this after it displays the answer. */});
   try {
     await connection.setRemoteDescription(remote);
-    const dataChannel = await channel;
-    forgetIceWatch();
     const answer = await connection.createAnswer();
     await connection.setLocalDescription(answer);
-    await gatherComplete(connection);
-    return {key, answer: encodeSignal(connection.localDescription ?? answer), channel: dataChannel, peer: connection};
+    await finishManualGathering(connection);
+    return {key, answer: encodeSignal(connection.localDescription ?? answer), channel, peer: connection};
   } catch(cause) {
-    clearTimeout(timer);
     try{connection.close();}catch{/* already closed */}
     throw cause;
   }

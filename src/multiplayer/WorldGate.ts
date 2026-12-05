@@ -5,6 +5,7 @@
 // and edits stay kind:'edit'; every message here carries kind:'world-*' so
 // a future single dispatcher can route on kind.
 export type GateDecision = 'local' | 'transfer';
+export const maxWorldTransfer=128*1024*1024;
 
 export type WorldGateMessage =
   | {kind: 'world-announce'; worldId: string; name?: string}
@@ -100,6 +101,8 @@ export class WorldGate {
   private slots: (Uint8Array | undefined)[] = [];
   private expected = 0;
   private wanted = 0;
+  private received = 0;
+  private receivedChunks = 0;
   private cancelled = false;
 
   constructor(opts: WorldGateOpts) {
@@ -124,6 +127,7 @@ export class WorldGate {
     this.source = undefined;
     this.expected = 0;
     this.wanted = 0;
+    this.received=this.receivedChunks=0;
     return this.decide(roomWorld);
   }
 
@@ -144,16 +148,12 @@ export class WorldGate {
   get canPlay(): boolean {
     if(this.cancelled) return false;
     if(this.decision === 'local') return true;
-    return this.wanted > 0 && this.receivedBytes() >= this.wanted;
+    return this.receiveComplete();
   }
 
   get canEnter(): boolean { return this.canPlay; }
 
-  private receivedBytes(): number {
-    let total = 0;
-    for(const slot of this.slots) if(slot) total += slot.length;
-    return total;
-  }
+  private receivedBytes(): number {return this.received;}
 
   /** 0..1 receipt progress; 1 when local or fully received. */
   progress(): number {
@@ -165,7 +165,8 @@ export class WorldGate {
   // --- host side: split WorldStore bytes and describe each chunk ---
 
   setSource(data: Uint8Array, chunkSize = this.chunkSize): void {
-    this.source = data.slice();
+    if(data.byteLength>maxWorldTransfer)throw new Error('Shared worlds must be 128 MiB or smaller.');
+    this.source = data;
     this.chunkSize = chunkSize;
     this.parts = chunkData(this.source, chunkSize);
     this.expected = this.parts.length;
@@ -200,11 +201,13 @@ export class WorldGate {
   // --- guest side: accumulate chunks, gate play, hand off at 100% ---
 
   beginTransfer(total: number, chunks = 0): void {
-    if(!Number.isFinite(total) || total <= 0) throw new Error(`Invalid transfer: expected a positive byte total, got ${total}.`);
+    if(!Number.isSafeInteger(total)||total<=0)throw new Error(`Invalid transfer: expected a positive byte total, got ${total}.`);
+    if(total>maxWorldTransfer||!Number.isSafeInteger(chunks)||chunks<0||chunks>Math.min(total,32_768))throw new Error('Invalid world transfer size.');
     this.slots = chunks > 0 ? new Array(chunks).fill(undefined) : [];
     this.expected = chunks;
     this.wanted = Math.floor(total);
     this.cancelled = false;
+    this.received=this.receivedChunks=0;
   }
 
   /**
@@ -213,14 +216,10 @@ export class WorldGate {
    */
   receiveChunk(index: number, data: Uint8Array): boolean {
     if(this.decision === 'local') return true;
-    if(!Number.isInteger(index) || index < 0 || !data?.length) return this.receiveComplete();
-    if(index < this.slots.length) {
-      if(!this.slots[index]) this.slots[index] = data.slice();
-    } else if(this.slots.length === 0 && this.expected === 0) {
-      // Unframed stream (no chunk count): accept arrival order only, so a
-      // duplicate or reordered resend can never silently corrupt the bytes.
-      if(index === this.slots.length) this.slots.push(data.slice());
-    }
+    if(this.cancelled||!Number.isInteger(index)||index<0||!data?.length||this.slots[index])return this.receiveComplete();
+    if(this.expected?index>=this.expected:index!==this.slots.length)return this.receiveComplete();
+    if(this.received+data.length>this.wanted)throw new Error('World data exceeded its declared size.');
+    this.slots[index]=data.slice();this.received+=data.length;this.receivedChunks++;
     return this.receiveComplete();
   }
 
@@ -228,12 +227,13 @@ export class WorldGate {
   receiveComplete(received = this.receivedBytes(), total = this.wanted): boolean {
     if(this.cancelled) return false;
     if(this.decision === 'local') return true;
-    return total > 0 && received >= total;
+    return total>0&&received===total&&(!this.expected||this.receivedChunks===this.expected);
   }
 
   /** Drop buffered bytes; play stays blocked until a fresh transfer completes. */
   cancel(): void {
     this.slots = [];
+    this.received=this.receivedChunks=0;
     this.cancelled = true;
   }
 

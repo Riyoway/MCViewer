@@ -1,0 +1,97 @@
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+
+const base=process.env.MULTIPLAYER_TEST_URL||'http://127.0.0.1:5180/';
+const debugUrl=(link=base)=>{const url=new URL(link);url.searchParams.set('debug','');return url.href;};
+
+async function ready(page,url){
+  await page.goto(url);await page.waitForFunction(()=>window.mcViewer,null,{timeout:90_000});
+}
+
+(async()=>{
+  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'msedge',headless:true});
+  try{
+    const host=await browser.newPage({viewport:{width:960,height:540},hasTouch:true});
+    const guest=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+    const errors=[];
+    for(const page of [host,guest]){
+      page.on('pageerror',error=>errors.push(error.message));
+      await page.addInitScript(()=>{
+        localStorage.setItem('world-settings',JSON.stringify({volume:0,effects:0,view:1}));
+        Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('Clipboard denied');}}});
+      });
+    }
+    await ready(host,debugUrl());
+    await host.locator('#home-multiplayer').click();
+    await host.locator('#mp-world option').first().waitFor({state:'attached'});
+    const sample=await host.locator('#mp-world').inputValue();
+    await host.locator('#create-room').click();
+    await host.locator('#copy-invite').waitFor({timeout:30_000});
+    await host.locator('#copy-invite').click();
+    const invite=await host.locator('#invite-url').inputValue();
+    assert.match(new URL(invite).hash,/^#join=[a-f0-9]{32}$/);
+    await host.locator('#room-play').click();
+    await host.waitForFunction(()=>document.body.classList.contains('playing'),null,{timeout:90_000});
+    const edit=await host.evaluate(()=>{
+      const {world,player,assets}=window.mcViewer;
+      const [x,y,z]=world.data.spawn.map(Math.floor);
+      for(let dx=3;dx<=9;dx++)for(let yy=y+4;yy>=y-10;yy--){
+        const hit=[x+dx,yy,z],id=world.voxels.get(...hit),position=[hit[0],yy+1,z];
+        if(!id||world.voxels.get(...position))continue;
+        if(world.place('stone',{position:hit,id,point:[hit[0]+.5,yy+1,z+.5],face:'up',distance:3},[0,0,-1],player.position)){
+          const placed=world.voxels.get(...position);return {position,id:placed,state:assets.manifest.blocks[placed].state};
+        }
+      }
+      throw new Error('No editable block found near spawn');
+    });
+    await guest.addInitScript(({sample,edit})=>localStorage.setItem(`world-edits:${sample}`,JSON.stringify({version:1,cells:{[edit.position.join(',')]:null}})),{sample,edit});
+    await ready(guest,debugUrl(invite));
+    await guest.locator('#multiplayer-menu').waitFor();
+    await guest.locator('#join-room').tap();
+    await guest.waitForFunction(()=>!document.querySelector('#room-play').disabled,null,{timeout:35_000});
+    await guest.locator('#room-play').tap();
+    await guest.waitForFunction(({position,id})=>window.mcViewer.world?.voxels.get(...position)===id,edit,{timeout:90_000});
+    await host.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
+    await guest.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
+    assert(await guest.evaluate(({position,id})=>window.mcViewer.world.destroy({position,id}),edit));
+    await host.waitForFunction(({position})=>window.mcViewer.world.voxels.get(...position)===0,edit,{timeout:15_000});
+    await guest.keyboard.press('Escape');
+    await guest.locator('#change-map').click();
+    await host.waitForFunction(()=>window.mcViewer.presence?.size===0,null,{timeout:15_000});
+    assert.equal(await guest.evaluate(sample=>Object.values(JSON.parse(localStorage.getItem(`world-edits:${sample}`)).cells)[0],sample),null);
+    if(process.env.MULTIPLAYER_WORLD_ZIP){
+      await host.keyboard.press('Escape');
+      await host.locator('#change-map').click();
+      await host.locator('#home-worlds').click();
+      await host.locator('#add-world').click();
+      await host.locator('#world-zip').setInputFiles(process.env.MULTIPLAYER_WORLD_ZIP);
+      await host.locator('#world-name').fill('Shared ZIP fixture');
+      await host.locator('#confirm-import').click();
+      await host.waitForFunction(()=>document.body.classList.contains('playing'),null,{timeout:90_000});
+      await host.keyboard.press('Escape');
+      await host.locator('#change-map').click();
+      await host.locator('#home-multiplayer').click();
+      await host.locator('#mp-world').selectOption({label:'Shared ZIP fixture'});
+      await host.locator('#manual-connection').check();
+      await host.locator('#create-room').click();
+      await host.waitForFunction(()=>document.querySelector('#signal-offer').value.length>0);
+      const code=(await host.locator('#room-code').textContent()).trim();
+      const offer=await host.locator('#signal-offer').inputValue();
+      await guest.locator('#home-multiplayer').tap();
+      await guest.locator('#room-code-input').fill(code);
+      await guest.locator('#join-room').tap();
+      await guest.locator('#signal-offer').fill(offer);
+      await guest.locator('#signal-connect').tap();
+      await guest.waitForFunction(()=>document.querySelector('#signal-answer').value.length>0);
+      await host.locator('#signal-answer').fill(await guest.locator('#signal-answer').inputValue());
+      await host.locator('#signal-connect').click();
+      await host.locator('#room-play').click();
+      await guest.locator('#room-play').tap({timeout:90_000});
+      await guest.waitForFunction(()=>document.body.classList.contains('playing')&&window.mcViewer.world?.data.name==='Shared ZIP fixture',null,{timeout:90_000});
+      assert.equal(await guest.evaluate(async()=> (await window.mcViewer.store.list()).some(world=>world.name==='Shared ZIP fixture')),false);
+      console.log('Manual WebRTC exchange transferred and opened the host’s imported ZIP without saving a copy in the guest’s library.');
+    }
+    assert.deepEqual(errors,[]);
+    console.log('WebRTC invite opened a two-player room, loaded host edits, synced a guest edit, and removed the guest on departure.');
+  }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -31,7 +31,7 @@ A browser-based Minecraft world viewer built with Three.js, TypeScript and Vite.
 
 ## Playing
 
-Imported worlds, resource packs and world edits stay in the browser's IndexedDB. They are not uploaded to the server. Reset World removes local edits to the selected world.
+Imported worlds, resource packs and world edits are stored in the browser. Reset World removes local edits to the selected world.
 
 On a phone or tablet, open a world to show the touch controls automatically.
 Swipe to look, use the left control to move, and double-tap Jump to start flying.
@@ -40,6 +40,16 @@ Crosshair mode uses separate Attack and Use buttons. The `...` button beside
 the hotbar opens the creative inventory; tap a slot, then an item to assign it.
 Touch sensitivity, mode, size, opacity, joystick lock and auto jump are under
 **Options → Controls → Touch**. See [touch controls](docs/touch-controls.md).
+
+### Multiplayer
+
+1. On the home screen, open **Multiplayer**, choose a world and select **Create**.
+2. Select **Copy invite link**, send it to one guest, then select **Play**. The host keeps the tab open while playing.
+3. The guest opens the link, selects **Join**, then **Play** when the world is ready.
+
+The room synchronizes player positions, block edits, time and weather. The host keeps the shared edits. Guest edits during the session are applied to the host's world and the guest's temporary copy. Samples load from the asset CDN. Hosting an imported world sends its selected world files directly to the guest over WebRTC, with a 128 MiB limit. Share the invite only with the person you want to give access to those files and edits. Resource packs stay local.
+
+Invite links use [PeerServer Cloud](https://peerjs.com/server/cloud) for connection setup by default. A deployment can use its own PeerServer and TURN configuration through [.env.example](.env.example). If signaling is unavailable, select **Manual connection** before creating a room and exchange the displayed Offer and Answer. Manual connection still requires the browsers to establish a WebRTC connection.
 
 ## Development
 
@@ -59,6 +69,8 @@ npm test
 npm run build
 npm run preview
 ```
+
+With the development server on port 5180, `npm run test:multiplayer-browser` checks the invite, shared edits and disconnect in two browser contexts. Set `BROWSER_CHANNEL` to use a different Chromium installation or `MULTIPLAYER_WORLD_ZIP` to also test manual signaling and transfer of an imported Java world.
 
 The default tests run without the original asset files or CDN access. They cover source types, movement/collision, skies/clouds, gamma, localization and hosting safeguards. The complete asset integration checks remain available as `npm run test:assets`; they require the separately maintained source and generated asset workspaces. See [asset maintenance](docs/assets.md).
 

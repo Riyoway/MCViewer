@@ -21,7 +21,7 @@ assert(/room-menu"[^]*<h1>Room code<\/h1><div class="import-fields">/.test(marku
 assert(markup.includes('Tap the code to copy it'), 'room must hint that tapping the code copies it');
 assert(/multiplayer-menu"[^]*<h1>Multiplayer<\/h1><div class="import-fields">/.test(markup), 'multiplayer fields must sit below the title (H1 overlay eats clicks)');
 const native = await readFile('src/ui/NativeOptions.ts', 'utf8');
-assert(native.includes('mp-world'), 'world picker must keep its native dropdown (cycling cannot list 14+ worlds)');
+assert(native.includes("closest('#multiplayer-menu')"), 'the room form must keep its native dropdown and checkbox');
 
 const main = await readFile('src/main.ts', 'utf8');
 assert(main.includes('openMultiplayer'), 'missing openMultiplayer接点');

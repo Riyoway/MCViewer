@@ -147,6 +147,10 @@ assert.equal(isWorldGateMessage(null), false);
   assert.throws(() => zero.beginTransfer(0), /positive byte total/);
   assert.equal(zero.canPlay, false, 'rejected gate never unblocks play');
   assert.equal(zero.takeBytes(), undefined);
+  assert.throws(()=>zero.beginTransfer(4,1_000_000),/Invalid world transfer size/);
+  zero.beginTransfer(4,2);
+  assert.equal(zero.receiveChunk(0,new Uint8Array(4)),false,'All declared chunks must arrive');
+  assert.throws(()=>zero.receiveChunk(1,new Uint8Array(1)),/exceeded its declared size/);
 }
 
 // --- chunkData: host-side split helper ---

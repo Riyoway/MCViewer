@@ -47,11 +47,16 @@ await assert.rejects(joinRoom(code, encodeSignal(answer)),/not the host Offer/);
       // ICE already knows the path is dead: fail now, not after the timer.
       setTimeout(() => { waiting.iceConnectionState = 'failed'; waiting._ice?.(); }, 10);
     },
+    async createAnswer(){return answer;},
+    async setLocalDescription(){},
+    iceGatheringState:'complete',
     close() {},
   };
   const t0 = Date.now();
+  const guest=await joinRoom(code, encodedOffer, waiting);
+  assert.deepEqual(decodeSignal(guest.answer),answer,'Answer is available before the data channel arrives');
   await assert.rejects(
-    joinRoom(code, encodedOffer, waiting),
+    guest.channel,
     (e: unknown) => e instanceof Error && e.message === HOST_UNREACHABLE,
     'ICE failure surfaces the actionable message',
   );

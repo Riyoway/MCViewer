@@ -23,12 +23,14 @@
     "test": "tsc --noEmit && tsx tests/core.ts && tsx tests/touch.ts && tsx tests/player-rendering.ts && tsx tests/skins.ts && tsx tests/multiplayer-ui.ts && tsx tests/multiplayer-signaling.ts && tsx tests/multiplayer-presence.ts && tsx tests/multiplayer-edits.ts && tsx tests/multiplayer-gate.ts && tsx tests/multiplayer-lifecycle.ts && tsx tests/multiplayer-wire.ts && tsx tests/language.ts && tsc --project tsconfig.hosting.json && tsx tests/hosting.ts",
     "test:touch-browser": "node tests/touch-browser.cjs",
     "test:player-browser": "node tests/player-browser.cjs",
+    "test:multiplayer-browser": "node tests/multiplayer-browser.cjs",
     "test:mobile-home-browser": "node tests/mobile-home-browser.cjs",
     "test:skin-browser": "node tests/skin-browser.cjs",
     "test:assets": "tsx tests/check.ts && tsx tests/building.ts && tsx tests/viewer.ts && tsx tests/language.ts && tsc --project tsconfig.hosting.json && tsx tests/hosting.ts",
     "assets:pin": "tsx scripts/pin-assets.ts"
   },
   "dependencies": {
+    "peerjs": "1.5.5",
     "three": "^0.180.0"
   },
   "devDependencies": {

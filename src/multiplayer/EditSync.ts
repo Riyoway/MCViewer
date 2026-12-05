@@ -29,7 +29,7 @@ const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFi
 function validChange(change: BlockChange): boolean {
   if(!change || !Array.isArray(change.position) || change.position.length !== 3) return false;
   if(!change.position.every(n => Number.isInteger(n))) return false;
-  return finite(change.id) && change.id >= 0;
+  return Number.isInteger(change.id) && change.id >= 0 && change.id <= 65535;
 }
 
 export class EditSync {
@@ -68,7 +68,7 @@ export class EditSync {
     } else message = raw;
     if(!message || message.kind !== 'edit') return false;
     if(typeof message.sender !== 'string' || !message.sender || message.sender === this.localId) return false;
-    if(!finite(message.seq) || !Array.isArray(message.changes) || !message.changes.length) return false;
+    if(!Number.isSafeInteger(message.seq) || message.seq<=0 || !Array.isArray(message.changes) || !message.changes.length || message.changes.length>256) return false;
     if(!message.changes.every(validChange)) return false;
     const last = this.seen.get(message.sender) ?? -Infinity;
     if(message.seq <= last) return false;

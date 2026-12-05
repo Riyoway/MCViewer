@@ -23,8 +23,10 @@ import { AssetManager, assetUrl } from './core/AssetManager';
 import { Player,lockPointer } from './core/Player';
 import { PlayerModel } from './core/PlayerModel';
 import { Presence, type EnvMessage } from './multiplayer/Presence';
-import { WorldGate, encodeGateMessage, decodeGateMessage, type WorldGateMessage } from './multiplayer/WorldGate';
+import { WorldGate, encodeGateMessage, decodeGateMessage, maxWorldTransfer, type WorldGateMessage } from './multiplayer/WorldGate';
 import { createRoom, joinRoom, parseRoomCode, HOST_UNREACHABLE } from './multiplayer/Room.ts';
+import {inviteLink,keyFromLink,openInvite} from './multiplayer/Invite';
+import {EditStore} from './minecraft/EditStore';
 import { EditSync, type EditMessage } from './multiplayer/EditSync.ts';
 import type { BlockChange } from './minecraft/Building';
 import { HEIGHT, RADIUS } from './core/Collision';
@@ -109,10 +111,10 @@ async function init() {
     for(const [id, name] of mpWorldEntries()) { const option = document.createElement('option'); option.value = id; setLiteral(option, name); select.append(option); }
     if([...select.options].some(option => option.value === keep)) select.value = keep;
   }
-  const showRoomError = (): void => {
+  const showRoomError = (message='Invalid room code'): void => {
     const error = $('room-error');
     error.hidden = false;
-    setText(error, 'Invalid room code');
+    setText(error, message);
   };
   // Room code stays a plain <p> in Minecraft style: the bitmap font paints
   // text into canvas glyphs, so a <p> can never be selected. Tapping the
@@ -123,6 +125,9 @@ async function init() {
     setLiteral($('room-code'), code);
     setLiteral($('room-world'), worldName);
     setText($('room-status'), 'Waiting for connection...');
+    for(const id of ['manual-fields','manual-hint','signal-connect'])$(id).hidden=mpAutomatic;
+    $('copy-invite').hidden=!mpAutomatic||mpRole!=='host';
+    $('invite-url').hidden=true;
     $<HTMLProgressElement>('transfer-progress').hidden = true;
     menu('room-menu');
   };
@@ -131,61 +136,96 @@ async function init() {
     setLiteral($('room-world'), label);
     if(name) mpWorldName = name;
   };
+  const startAutomatic=(key:string,host:boolean):void=>{
+    mpAutomatic=true;mpNonce=key;mpActive=true;mpRole=host?'host':'guest';
+    const session=mpSession=new AbortController();
+    showRoom(key,host?worldLabel(mpHostedId):'');
+    $('copy-invite').hidden=true;
+    setText($('room-steps'),host?'Connecting to the signaling server...':'Connecting to the host...');
+    syncMpEnter();
+    void openInvite(key,host,session.signal,()=>{
+      mpListening=true;$('copy-invite').hidden=false;
+      setText($('room-steps'),'Share the invite link and keep this tab open.');syncMpEnter();
+    },(channel,peer)=>attachMpChannel(channel,host?'host':'guest',peer),message=>{
+      if(ui==='room-menu'&&!entered){quitMpSession();showRoomError(message);menu('multiplayer-menu');}
+      else leaveMultiplayer(message);
+    });
+  };
+  const worldLabel=(id:string)=>samples[id]?.name??records.get(id)?.name??id;
   $('create-room').onclick=()=>void (async()=>{
+    if(mpActive)return;
+    if(!window.isSecureContext||typeof RTCPeerConnection==='undefined'){showRoomError('WebRTC requires a supported browser and HTTPS.');return;}
     const picked = $<HTMLSelectElement>('mp-world').value || selected || 'tutorial';
-    const worldId = samples[picked] || records.get(picked) ? picked : 'tutorial';
+    const worldId = Object.hasOwn(samples,picked) || records.has(picked) ? picked : 'tutorial';
     $('room-error').hidden=true;
+    mpHostedId=worldId;
+    mpGate = new WorldGate({samples: Object.keys(samples), savedIds: records.keys(), roomWorld: worldId});
+    if(!$<HTMLInputElement>('manual-connection').checked){startAutomatic(crypto.randomUUID().replaceAll('-',''),true);return;}
+    const session=mpSession=new AbortController();mpActive=true;mpRole='host';
+    showRoom('------',worldLabel(worldId));syncMpEnter();
     try {
       const room = await createRoom();
+      if(session.signal.aborted){room.peer.close();return;}
       mpNonce = room.code;
       mpAcceptAnswer = room.acceptAnswer;
       selected = worldId;
-      mpRole = 'host';
-      setLiteral($<HTMLTextAreaElement>('signal-offer'), room.offer);
-      setLiteral($<HTMLTextAreaElement>('signal-answer'), '');
-      mpGate = new WorldGate({samples: Object.keys(samples), savedIds: records.keys(), roomWorld: worldId});
+      $<HTMLTextAreaElement>('signal-offer').value=room.offer;
+      $<HTMLTextAreaElement>('signal-answer').value='';
       syncMpEnter();
       attachMpChannel(room.channel, 'host', room.peer);
-      showRoom(room.code, samples[worldId]?.name ?? records.get(worldId)?.name ?? worldId);
+      showRoom(room.code, worldLabel(worldId));
       setText($('room-steps'), 'Send the code and Offer, then paste their Answer and Connect.');
-    } catch(cause) { report(cause); }
+    } catch(cause) { if(!session.signal.aborted){quitMpSession();menu('multiplayer-menu');showRoomError(cause instanceof Error?cause.message:HOST_UNREACHABLE);} }
   })().catch(report);
   $('join-room').onclick=()=>{
+    if(mpActive)return;
     const raw = $<HTMLInputElement>('room-code-input').value.trim();
     $('room-error').hidden=true;
+    const automatic=keyFromLink(raw);
+    if(automatic){startAutomatic(automatic,false);return;}
     let key: string;
     try { key = parseRoomCode(raw).key; }
     catch { showRoomError(); return; }
     mpNonce = key;
     mpRole = 'guest';
+    mpActive=true;mpSession=new AbortController();
     mpWorldName = '';
-    setLiteral($<HTMLTextAreaElement>('signal-offer'), '');
-    setLiteral($<HTMLTextAreaElement>('signal-answer'), '');
+    $<HTMLTextAreaElement>('signal-offer').value='';
+    $<HTMLTextAreaElement>('signal-answer').value='';
     syncMpProgress();
     showRoom(raw, raw);
+    syncMpEnter();
     setText($('room-steps'), 'Paste the host Offer, Connect, then send back your Answer.');
   };
   // Host pastes the guest answer; guest pastes the host offer and receives
   // the answer to copy back. Either side lands in attachMpChannel.
   $('signal-connect').onclick=()=>void (async()=>{
+    const button=$<HTMLButtonElement>('signal-connect'),session=mpSession;
+    if(button.disabled||!session)return;
+    button.disabled=true;
     try {
       if(mpRole === 'host' && mpAcceptAnswer) {
         await mpAcceptAnswer($<HTMLTextAreaElement>('signal-answer').value.trim());
+        if(session.signal.aborted)return;
         mpAcceptAnswer = null;
-        setText($('room-status'), 'World ready');
-      } else if(mpRole === 'guest' && !mpChannel) {
+      } else if(mpRole === 'guest' && !mpPeer) {
         const code = $('room-code').textContent?.trim() ?? '';
         const offer = $<HTMLTextAreaElement>('signal-offer').value.trim();
         if(!offer) { setText($('room-status'), 'Paste the host offer first.'); return; }
         const room = await joinRoom(code, offer);
-        setLiteral($<HTMLTextAreaElement>('signal-answer'), room.answer);
+        if(session.signal.aborted){room.peer.close();return;}
+        mpPeer=room.peer;
+        $<HTMLTextAreaElement>('signal-answer').value=room.answer;
         $<HTMLTextAreaElement>('signal-answer').select();
-        attachMpChannel(room.channel, 'guest', room.peer);
         setText($('room-status'), 'Waiting for connection...');
         setText($('room-steps'), 'Send your Answer back and wait for World ready.');
+        const waiting=setTimeout(()=>leaveMultiplayer(HOST_UNREACHABLE),120_000);
+        session.signal.addEventListener('abort',()=>clearTimeout(waiting),{once:true});
+        void room.channel.then(channel=>{if(!session.signal.aborted)attachMpChannel(channel,'guest',room.peer);},()=>{if(!session.signal.aborted)leaveMultiplayer(HOST_UNREACHABLE);}).finally(()=>clearTimeout(waiting));
       }
       syncMpEnter();
     } catch(cause) {
+      if(session.signal.aborted)return;
       const message = String(cause instanceof Error ? cause.message : cause);
       if(message === 'That is not the host Offer. Copy the full text from the host screen.'
         || message === 'That is not the guest Answer. Copy the full text from the guest screen.') setText($('room-status'), message);
@@ -193,7 +233,7 @@ async function init() {
       // network. Say what to do instead of dumping the technical reason.
       if(message === HOST_UNREACHABLE) setText($('room-status'), HOST_UNREACHABLE);
       else setLiteral($('room-status'), message);
-    }
+    } finally {button.disabled=false;}
   })().catch(report);
   $('room-play').onclick=()=>void openSelected();
   // Long signal blobs are painful to select by hand: tapping a box selects
@@ -226,9 +266,16 @@ async function init() {
   };
   const copyRoomCode = (): void => {
     const text = $('room-code').textContent?.trim() ?? '';
-    if(!text || /^-+$/.test(text)) return;
+    if(!text || /^-+$/.test(text)||mpAutomatic&&!mpListening) return;
+    if(mpAutomatic){void copyInvite();return;}
     copyText(text);
   };
+  const copyInvite=async()=>{
+    const url=inviteLink(mpNonce),field=$<HTMLInputElement>('invite-url');
+    try{await navigator.clipboard.writeText(url);setText($('room-status'),'Copied');}
+    catch{field.value=url;field.hidden=false;field.focus();field.select();}
+  };
+  $('copy-invite').onclick=()=>void copyInvite();
   $('copy-offer').onclick=()=>copySignal('signal-offer');
   $('copy-answer').onclick=()=>copySignal('signal-answer');
   $('room-code').onclick=copyRoomCode;
@@ -236,13 +283,15 @@ async function init() {
   for(const id of ['signal-offer', 'signal-answer']) $(id).addEventListener('focus', event => (event.target as HTMLTextAreaElement).select());
   $('home-multiplayer').onclick=openMultiplayer;
   $('multiplayer-back').onclick=()=>menu('home-menu');
-  $('room-back').onclick=()=>{quitMpSession();enter.disabled=!selected;menu('multiplayer-menu');};
+  $('room-back').onclick=()=>{if(entered){menu('pause-menu');return;}quitMpSession();enter.disabled=!selected;menu('multiplayer-menu');};
   // Task 5 seam: gate multiplayer join on full world receipt.
   // Local matches reload via choose() with zero transfer; custom worlds
   // buffer kind-tagged chunks in the gate and reach play() only at 100%.
   let mpGate: WorldGate | null = null, mpRole: 'host' | 'guest' = 'guest', mpActive = false;
   // Announced world name for the guest's save record and room label.
   let mpWorldName = '';
+  let mpHostedId='',mpGuestWorldId='',mpAutomatic=false,mpListening=false,mpSnapshotReady=false,mpAnnounced=false,mpServing=false;
+  let mpSession:AbortController|undefined,mpGuestEdits:EditStore|undefined;
   let mpPeer: RTCPeerConnection | null = null, mpEdit: EditSync | null = null, mpNonce = '';
   let mpAcceptAnswer: ((answer: string) => Promise<RTCDataChannel>) | null = null;
   // Edit identity is separate from presence: the host id derives from the room
@@ -253,17 +302,14 @@ async function init() {
   // buffer kind-tagged chunks in the gate and reach play() only at 100%.
   // Task 6: progress re-enables enter; nothing to do without an active gate.
   const syncMpEnter = (): void => {
-    if(mpGate) {
-      enter.disabled = !mpGate.canEnter;
-      $<HTMLButtonElement>('room-play').disabled = !mpGate.canEnter;
-    }
+    $<HTMLButtonElement>('room-play').disabled=!entered&&(mpRole==='host'?!(mpListening||mpChannel?.readyState==='open'):!mpGate?.canEnter||!mpSnapshotReady);
   };
   const syncMpProgress = (): void => {
     const bar = $<HTMLProgressElement>('transfer-progress');
     if(!mpGate || mpRole !== 'guest' || mpGate.decision !== 'transfer') { bar.hidden = true; return; }
     bar.hidden = false;
     bar.value = Math.round(mpGate.progress() * 100);
-    setText($('room-status'), mpGate.canPlay ? 'World ready' : 'Receiving world...');
+    setText($('room-status'), mpGate.canPlay&&mpSnapshotReady ? 'World ready' : 'Receiving world...');
   };
   const gateJoinWorld = (roomWorldId: string): WorldGate => {
     mpGate = new WorldGate({samples: Object.keys(samples), savedIds: records.keys(), roomWorld: roomWorldId});
@@ -275,10 +321,13 @@ async function init() {
   // channel, or gate bytes survive. Touch/mobile share the same menu() path.
   const quitMpSession = (): void => {
     mpActive = false;
-    if(mpChannel){mpChannel.onopen=null;mpChannel.onclose=null;mpChannel.onerror=null;mpChannel.onmessage=null;try{mpChannel.close();}catch{/* already closed */}}
-    mpChannel = null;
+    const channel=mpChannel;mpChannel=null;
+    channel?.close();
     try{mpPeer?.close();}catch{/* already closed */}
     mpPeer = null;
+    mpSession?.abort();mpSession=undefined;
+    mpAutomatic=mpListening=mpSnapshotReady=mpAnnounced=mpServing=false;mpHostedId='';mpGuestEdits=undefined;
+    if(mpGuestWorldId){records.delete(mpGuestWorldId);delete assets.manifest.worlds[mpGuestWorldId];mpGuestWorldId='';}
     mpAcceptAnswer = null;
     mpEdit = null;
     mpNonce = '';
@@ -294,10 +343,11 @@ async function init() {
     quitMpSession();
     enter.disabled = !selected;
     entered = false;
+    worldReady=false;request++;hud.hide();pendingImport?.dispose();pendingImport=undefined;
+    if(world){scene.remove(world.root);world.dispose();world=null;}
+    audio.select('menu');
     document.exitPointerLock?.();
-    report(t(messageKey));
-    menu('map-menu');
-    void refreshList();
+    showRoomError(messageKey);menu('multiplayer-menu');
   };
   // World handshake: the host announces its world on channel open; the
   // guest gates on the announcement (local match or 100% transfer before
@@ -305,6 +355,7 @@ async function init() {
   // loudly instead.
   const handleMpWorld = (message: WorldGateMessage): void => {
     if(mpRole === 'host') { void serveWorld(message); return; }
+    if(typeof message.worldId!=='string'||message.worldId.length>128)return;
     if(!mpGate) {
       if(message.kind !== 'world-announce' || mpRole !== 'guest') return;
       showRoomWorld(message.worldId, message.name);
@@ -317,6 +368,7 @@ async function init() {
       syncMpProgress();
       return;
     }
+    if(message.worldId!==mpGate.roomWorld||mpGate.decision!=='transfer')return;
     try {
       if(message.kind === 'world-meta') {
         mpGate.beginTransfer(message.total, message.chunks);
@@ -335,20 +387,27 @@ async function init() {
   // meta + chunks over the JSON transport. Samples need no serving: every
   // guest resolves them locally through its own asset catalog.
   const serveWorld = async (message: WorldGateMessage): Promise<void> => {
-    if(message.kind !== 'world-request') return;
+    const channel=mpChannel;
+    if(message.kind!=='world-request'||message.worldId!==mpHostedId||mpServing||channel?.readyState!=='open')return;
+    mpServing=true;
     try {
       if(samples[message.worldId] || samples[message.worldId.replace(/^sample:/, '')]) return;
       const record = records.get(message.worldId);
       if(!record?.files?.length) return;
+      if(record.files.reduce((size,file)=>size+file.blob.size,0)>maxWorldTransfer){channel.send(JSON.stringify({kind:'world-error'}));return;}
       const parts = await Promise.all(record.files.map(async file => new Uint8Array(await file.blob.arrayBuffer())));
       const bytes = parts.length === 1 ? parts[0] : zipSync(Object.fromEntries(record.files.map((file, i) => [file.name, parts[i]])));
-      if(!bytes.length || mpChannel?.readyState !== 'open') return;
+      if(!bytes.length||mpChannel!==channel||channel.readyState!=='open')return;
       const gate = new WorldGate({samples: Object.keys(samples), savedIds: [...records.keys()], roomWorld: message.worldId});
       gate.setSource(bytes);
-      const send = (msg: WorldGateMessage): void => { if(mpChannel?.readyState === 'open') try { mpChannel.send(encodeGateMessage(msg)); } catch { /* drop on a closing channel */ } };
-      send(gate.metaMessage(record.name));
-      for(let i = 0; i < gate.chunkCount; i++) send(gate.chunkMessage(i));
-    } catch(cause) { report(cause); }
+      channel.send(encodeGateMessage(gate.metaMessage(record.name)));
+      for(let i=0;i<gate.chunkCount;i++){
+        while(mpChannel===channel&&channel.readyState==='open'&&channel.bufferedAmount>512*1024)await new Promise(resolve=>setTimeout(resolve,30));
+        if(mpChannel!==channel||channel.readyState!=='open')return;
+        channel.send(encodeGateMessage(gate.chunkMessage(i)));
+      }
+    } catch(cause) { if(mpChannel===channel&&channel.readyState==='open'){report(cause);try{channel.send(JSON.stringify({kind:'world-error'}));}catch{channel.close();}} }
+    finally{if(mpChannel===channel)mpServing=false;}
   };
   // Host-side AABB guard mirroring Building's player-overlap rule, so the
   // host validate hook rejects exactly the edits the host could never place.
@@ -367,14 +426,83 @@ async function init() {
     if(message?.kind !== 'edit' || typeof message.sender !== 'string' || !message.sender || !Array.isArray(message.changes)) return;
     const corrections: BlockChange[] = [];
     for(const change of message.changes) {
-      if(!change || !Array.isArray(change.position) || !change.position.every(Number.isInteger)) continue;
+      if(!change||!Array.isArray(change.position)||change.position.length!==3||!change.position.every(Number.isInteger)||!world.collision.loaded(change.position[0],change.position[2]))continue;
       const current = world.voxels.get(change.position[0], change.position[1], change.position[2]);
       if(current !== change.id) corrections.push({position: [...change.position] as Vec3, id: current});
     }
     if(corrections.length) mpEdit.broadcastEdit(corrections);
   };
-  // Route an open Task 2 DataChannel into Presence, WorldGate and EditSync.
-  const attachMpChannel=(channel:RTCDataChannel|null,role:'host'|'guest'='guest',peer:RTCPeerConnection|null=null)=>{mpChannel=channel;mpRole=role;mpPeer=peer;mpActive=!!channel;if(channel){channel.onopen=()=>{if(mpChannel!==channel)return;setLiteral($('room-steps'),'');if(mpRole==='host'&&mpGate){const wid=mpGate.roomWorld;try{channel.send(encodeGateMessage(mpGate.announceMessage(samples[wid]?.name ?? records.get(wid)?.name)));}catch{/* announce retries on reopen */}setText($('room-status'),'World ready');}else setText($('room-status'),'Waiting for connection...');syncMpEnter();};channel.onclose=()=>{if(mpChannel!==channel)return;leaveMultiplayer(entered&&worldReady?'Host left the session':'Connection to the host was lost');};channel.onerror=()=>{if(mpChannel!==channel)return;leaveMultiplayer('Connection to the host was lost');};const prev=channel.onmessage;channel.onmessage=event=>{if(prev)try{prev.call(channel,event);}catch{/* keep prior handler failures local */}let data:unknown;try{data=JSON.parse(String(event.data));}catch{/* malformed payload is dropped */return;}if(data&&typeof data==='object'){const gate=decodeGateMessage(data);if(gate){handleMpWorld(gate);return;}const kind=(data as {kind?:unknown}).kind;if(kind==='env'){const env=presence?.applyHostEnv(data as EnvMessage);if(env){sky.time=env.time;if(weather.mode!==env.weather)weather.setMode(env.weather);}return;}if(kind==='edit'){if(!mpEdit?.applyRemoteEdit(data as EditMessage))correctGuestEdit(data);return;}}try{presence?.applyRemote(data as {id:string;x:number;y:number;z:number;yaw:number;pitch:number;seq:number});}catch{/* malformed presence is dropped */}};}};
+  const sendMp=(text:string):void=>{if(mpChannel?.readyState==='open')mpChannel.send(text);};
+  const announceWorld=():void=>{
+    if(mpRole!=='host'||!worldReady||!world||mpAnnounced||mpChannel?.readyState!=='open')return;
+    mpAnnounced=true;
+    try{
+      sendMp(JSON.stringify({kind:'world-announce',worldId:mpHostedId,name:world.data.name,release:import.meta.env.VITE_ASSET_BASE_URL}));
+      let items:[string,string|null][]=[];
+      for(const entry of world.edits.cells){items.push(entry);if(items.length===32){sendMp(JSON.stringify({kind:'snapshot',items}));items=[];}}
+      if(items.length)sendMp(JSON.stringify({kind:'snapshot',items}));
+      sendMp(JSON.stringify({kind:'snapshot-ready'}));
+      setText($('room-status'),'World ready');
+    }catch{mpChannel?.close();}
+  };
+  function initMpEdit(){
+    if(!mpActive)return;
+    const id=mpRole==='host'?mpHostId():`guest:${crypto.randomUUID()}`;
+    mpEdit=new EditSync(id,sendMp,{
+      isHost:mpRole==='host',hostId:mpHostId(),validate:changes=>changes.every(change=>!mpOverlapsPlayer(change)),
+      apply:changes=>{
+        if(world&&(mpRole==='host'||world.edits===mpGuestEdits))return world.applyRemote(changes);
+        if(!mpGuestEdits||!mpSnapshotReady)return false;
+        if(changes.some(change=>change.id!==0&&!assets.manifest.blocks[change.id]))return false;
+        for(const {position,id} of changes)mpGuestEdits.stage(position,id?assets.manifest.blocks[id].state:null);
+        return true;
+      },
+    });
+  }
+  const attachMpChannel=(channel:RTCDataChannel|null,role:'host'|'guest'='guest',peer:RTCPeerConnection|null=null)=>{
+    mpChannel=channel;mpRole=role;mpPeer=peer;mpActive=!!channel;
+    if(!channel)return;
+    if(role==='guest')mpGuestEdits=new EditStore('multiplayer',null);
+    initMpEdit();
+    const opened=()=>{
+      if(mpChannel!==channel)return;
+      if(role==='guest')setText($('room-status'),'Waiting for the host to open the world.');
+      announceWorld();syncMpEnter();
+    };
+    const closed=()=>{
+      if(mpChannel!==channel)return;
+      if(role==='host'&&mpAutomatic){mpChannel=null;mpPeer=null;mpAnnounced=mpServing=false;mpEdit=null;presence?.clear();setText($('room-status'),'Waiting for connection...');syncMpEnter();}
+      else leaveMultiplayer(entered&&worldReady?'Host left the session':'Connection to the host was lost');
+    };
+    channel.addEventListener('open',opened);
+    channel.addEventListener('close',closed);
+    channel.addEventListener('error',()=>{channel.close();closed();});
+    peer?.addEventListener('connectionstatechange',()=>{if(peer.connectionState==='failed'){channel.close();closed();}});
+    channel.addEventListener('message',event=>{
+      if(mpChannel!==channel||typeof event.data!=='string'||event.data.length>65536)return;
+      let data:unknown;try{data=JSON.parse(event.data);}catch{return;}
+      if(!data||typeof data!=='object')return;
+      const packet=data as {kind?:unknown;release?:unknown;items?:unknown};
+      const kind=packet.kind;
+      if(role==='guest'&&kind==='world-announce'&&packet.release!==import.meta.env.VITE_ASSET_BASE_URL){leaveMultiplayer('This room uses a different viewer version. Reload the viewer.');return;}
+      if(role==='guest'&&kind==='world-error'){leaveMultiplayer('Could not receive the shared world. Imported worlds must be 128 MiB or smaller.');return;}
+      const gate=decodeGateMessage(data);if(gate){handleMpWorld(gate);return;}
+      if(role==='guest'&&kind==='snapshot'&&mpGate&&!mpSnapshotReady&&Array.isArray(packet.items)&&packet.items.length<=32){
+        for(const item of packet.items)if(Array.isArray(item)&&typeof item[0]==='string'&&/^-?\d{1,8},-?\d{1,8},-?\d{1,8}$/.test(item[0])&&(item[1]===null||typeof item[1]==='string'&&item[1].length<=256))mpGuestEdits?.cells.set(item[0],item[1]);
+        if((mpGuestEdits?.cells.size??0)>50_000)leaveMultiplayer('The shared world has too many saved edits.');
+        return;
+      }
+      if(role==='guest'&&kind==='snapshot-ready'&&mpGate){mpSnapshotReady=true;if(mpGate.canPlay)setText($('room-status'),'World ready');syncMpEnter();return;}
+      if(kind==='env'){if(role==='guest'){const env=presence?.applyHostEnv(data as EnvMessage);if(env){sky.time=env.time;if(weather.mode!==env.weather)weather.setMode(env.weather);}}return;}
+      if(kind==='edit'){try{if(!mpEdit?.applyRemoteEdit(data as EditMessage))correctGuestEdit(data);}catch{channel.close();}return;}
+      if(typeof (data as {id?:unknown}).id==='string'){
+        // Each room accepts a single remote. Bind that channel to its first presence id.
+        const pose=data as {id:string;x:number;y:number;z:number;yaw:number;pitch:number;seq:number};
+        if(!presence?.size||presence.remote(pose.id))presence?.applyRemote(pose);
+      }
+    });
+    if(channel.readyState==='open')opened();
+  };
   $('home-worlds').onclick=()=>{entered=false;menu('map-menu');void refreshList('local');};$('home-samples').onclick=()=>{entered=false;menu('map-menu');void refreshList('samples');};
   $('switch-worlds').onclick=()=>void refreshList(listMode==='samples'?'local':'samples');$('worlds-back').onclick=()=>menu('home-menu');
   $('add-world').onclick=()=>{menu('add-menu');$<HTMLInputElement>('world-name').focus();};$('cancel-import').onclick=()=>menu('map-menu');
@@ -419,9 +547,13 @@ async function init() {
     }
     assets.gamma.value=config.legacy?0:config.gamma/100;consoleGamma.set(config.gamma,config.legacy);const gammaLabel=config.legacy?'Gamma':'Brightness';setText($('gamma-label'),gammaLabel);
     const filter=config.mipmap?NearestMipmapLinearFilter:NearestFilter;if(assets.opaque.map!.minFilter!==filter){assets.opaque.map!.minFilter=filter;assets.opaque.map!.needsUpdate=true;}
-    sky.cycle=config.cycle;sky.minutes=config.minutes;sky.clouds=config.clouds;
+    const guest=mpActive&&mpRole==='guest';
+    sky.cycle=config.cycle&&!guest;sky.minutes=config.minutes;sky.clouds=config.clouds;
     hud.setLegacy(config.legacy);
-    weather.setMode(config.weather);weather.intensity=config.weatherIntensity/100;weather.cycle=config.weatherCycle;weather.minutes=config.weatherMinutes;
+    if(!guest)weather.setMode(config.weather);weather.intensity=config.weatherIntensity/100;weather.cycle=config.weatherCycle&&!guest;weather.minutes=config.weatherMinutes;
+    for(const id of ['reset-map','settings-pack','pause-pack'])$<HTMLButtonElement>(id).disabled=mpActive;
+    $<HTMLButtonElement>('pause-room').hidden=!(mpActive&&mpRole==='host'&&mpAutomatic);
+    const timeWeather=document.querySelector<HTMLButtonElement>('[data-submenu="world-settings-menu"]');if(timeWeather)timeWeather.disabled=guest;
     audio.setVolume(config.volume/100);audio.setEffectVolume(config.effects/100);if(world)world.radius=config.view;
     if(player){player.fov=config.fov;player.motionEnabled=config.viewBobbing;player.sensitivity=config.sensitivity*.00002;}
     touch?.configure(config);
@@ -451,13 +583,13 @@ async function init() {
     try {
       const record=records.get(samples[name]?'sample:'+name:name),theme=samples[name]?(name.startsWith('tutorial')?'vanilla':name):'vanilla';
       let pack:Awaited<ReturnType<ResourcePack['apply']>>|undefined;
-      const materials=materialQueue.catch(()=>{}).then(async()=>{if(token!==request)return;resourcePack.reset();if(record?.pack)return resourcePack.apply(record.pack,message=>{if(token===request)setMessage(loading,message);},theme);});materialQueue=materials;pack=await materials;
+      const materials=materialQueue.catch(()=>{}).then(async()=>{if(token!==request)return;resourcePack.reset();if(record?.pack&&!mpGuestEdits)return resourcePack.apply(record.pack,message=>{if(token===request)setMessage(loading,message);},theme);});materialQueue=materials;pack=await materials;
       if(token!==request)return;
       if(samples[name])assets.manifest.worlds[name]=structuredClone(samples[name]);
       else {if(!record)throw new Error('Saved world not found');source=new ImportedWorld();pendingImport=source;source.progress=message=>{if(token===request)setMessage(loading,message);};imported=await source.load(record,assets.manifest);if(token!==request){source.dispose();return;}record.version=imported.version;if(imported.icon)record.icon=new Blob([imported.icon],{type:'image/png'});assets.manifest.worlds[name]=imported.manifest;}
       if(pack){const original=assets.manifest.worlds[name].environment??{sun:'sun.png',moon:'moon.png',clouds:'clouds.png'};assets.manifest.worlds[name].environment={...original,...pack.environment};await sky.loadEnvironment(assets.manifest.worlds[name].environment!);}
       if(token!==request){source?.dispose();return;}
-      held.clear();hud.selectWorld(name,theme);world=new World(assets,name,source,changes=>{try{mpEdit?.broadcastEdit(changes);}catch{/* drop edits when the channel is closing */}});pendingImport=undefined;world.radius=config.view;scene.add(world.root);sky.select(name);const current=world;
+      held.clear();hud.selectWorld(name,theme);world=new World(assets,name,source,changes=>{try{mpEdit?.broadcastEdit(changes);}catch{/* drop edits when the channel is closing */}},mpGuestEdits);pendingImport=undefined;world.radius=config.view;scene.add(world.root);sky.select(name);const current=world;
       await Promise.all([current.start((done,total)=>{if(token===request){setMessage(loading,`Loading world... ${Math.round(done/Math.max(1,total)*100)}%`);const bar=$<HTMLProgressElement>('load-progress');bar.max=total||1;bar.value=done;}}),weather.select(name,imported?.climate)]);
       if(token!==request)return;
       if(!player){player=new Player(camera,model,current.collision,canvas,locked=>{
@@ -466,19 +598,10 @@ async function init() {
       });player.viewModel.add(held.root);viewRenderer.attach(player.viewModel);}player.collision=current.collision;player.movement.collision=current.collision;
       // Remote follow: one PlayerModel replica per peer, posed only (local Movement/Collision untouched).
       if(!presence)presence=new Presence(crypto.randomUUID(),text=>{if(mpChannel?.readyState==='open')try{mpChannel.send(text);}catch{/* drop presence on a closing channel */}},{createModel:()=>{const texture=((model.head.children[0] as Mesh).material as MeshBasicMaterial).map!;const replica=PlayerModel.fromSkin(texture.image.width,texture.image.height,assets.skinMaterial(texture),assets.skinMaterial(texture));remoteRoot.add(replica.root);return replica;}});
-      // Co-edit identity follows the room, not the world: the host id derives
-      // from the room code (guests filter on it), guests mint a fresh id per
-      // load so a rejoin never replays stale host seq state. Send is
-      // channel-guarded, so single-player loads broadcast nowhere.
-      const editId = mpRole === 'host' ? mpHostId() : `guest:${crypto.randomUUID()}`;
-      const sendEdit = (text: string): void => { if(mpChannel?.readyState === 'open') try { mpChannel.send(text); } catch { /* drop edits on a closing channel */ } };
-      mpEdit = mpRole === 'host'
-        ? new EditSync(editId, sendEdit, {isHost: true, hostId: editId, apply: changes => { const target = world; return target ? target.applyRemote(changes) : false; }, validate: changes => changes.every(change => !mpOverlapsPlayer(change))})
-        : new EditSync(editId, sendEdit, {isHost: false, hostId: mpHostId(), apply: changes => { const target = world; return target ? target.applyRemote(changes) : false; }});
-      worldReady=true;spawn();audio.select(samples[name]?name:'tutorial');applySettings();enter.disabled=false;setLiteral(loading,'');
+      worldReady=true;spawn();audio.select(samples[name]?name:'tutorial');applySettings();enter.disabled=false;setLiteral(loading,'');announceWorld();
       if(imported?.warnings.length)console.info('World import:',imported.warnings);
       return current;
-    }catch(cause){source?.dispose();if(pendingImport===source)pendingImport=undefined;if(token===request){document.exitPointerLock?.();report(cause);menu('map-menu');void refreshList();}}
+    }catch(cause){source?.dispose();if(pendingImport===source)pendingImport=undefined;if(token===request){document.exitPointerLock?.();quitMpSession();report(cause);menu('map-menu');void refreshList();}}
   }
   function captureLoading(){if(touch?.enabled||touchDevice())return;const token=request+1;void lockPointer(canvas).then(()=>{if(token!==request)document.exitPointerLock?.();}).catch(()=>{/* The canvas click can retry if this browser requires another gesture. */});}
   // Transfer bytes land under a fresh local id with the host-announced
@@ -486,6 +609,8 @@ async function init() {
   // contract, `selected` is just list state. The room code carries no
   // world id, so there is nothing else to map back onto.
   async function openSelected(){
+    if(ui==='room-menu'&&entered){play();return;}
+    if(ui==='room-menu'&&$<HTMLButtonElement>('room-play').disabled)return;
     if(mpGate?.roomWorld){
       const wid = mpGate.roomWorld, id = wid.startsWith('sample:') ? wid.slice(7) : wid;
       if(mpGate.decision==='transfer'){
@@ -493,12 +618,13 @@ async function init() {
         if(!bytes){syncMpEnter();return;}
         const nid = `local:${crypto.randomUUID()}`;
         records.set(nid,{id:nid,name:mpWorldName||wid,added:Date.now(),files:[{name:`${nid.split(':').pop()??nid}.zip`,blob:new Blob([bytes.buffer as ArrayBuffer])}]});
-        selected=nid;
+        selected=mpGuestWorldId=nid;
       } else selected=id;
     }
     if(!selected)return;mpGate=null;captureLoading();const opened=await choose(selected);if(opened&&world===opened)play();}
   const play=()=>{if(!player||!worldReady)return;if(mpGate&&!mpGate.canPlay)return;entered=true;menu('playing');document.body.classList.add('playing');document.body.classList.remove('pause-background');$('hud').hidden=false;$('menus').inert=true;hud.hide();canvas.focus({preventScroll:true});setText($('resume'),'Back to World');if(!touch?.enabled&&!player.locked)void player.lock().catch(()=>{/* Keep the world visible; a canvas click retries pointer lock. */});void audio.start().catch(report);};
   enter.addEventListener('click',()=>void openSelected());$('resume').addEventListener('click',play);
+  $('pause-room').onclick=()=>{showRoom(mpNonce,worldLabel(mpHostedId));setText($('room-steps'),'Share the invite link and keep this tab open.');if(mpAnnounced)setText($('room-status'),'World ready');syncMpEnter();};
   const cancelLoading=()=>{request++;document.exitPointerLock?.();pendingImport?.dispose();pendingImport=undefined;quitMpSession();worldReady=false;if(world){scene.remove(world.root);world.dispose();world=null;}entered=false;menu('map-menu');void refreshList();};$('cancel-loading').onclick=cancelLoading;
   $('respawn').addEventListener('click',()=>{spawn();play();});
   $('reset-map').addEventListener('click',()=>{if(!worldReady||!world)return;setLiteral($('reset-map-name'),world.data.name);menu('reset-menu');$('cancel-reset').focus();});
@@ -540,7 +666,7 @@ async function init() {
     else if(event.code==='Escape'&&ui==='skin-menu')menu(skinReturn);
     else if(event.code==='Escape'&&ui==='language-menu')menu(languageReturn);
     else if(event.code==='Escape'&&ui==='reset-menu')cancelReset();
-    else if(event.code==='Escape'){if(ui==='loading-menu')cancelLoading();else if(ui==='pack-menu')menu(packReturn);else if(ui==='help-menu')menu(helpReturn);else if(ui==='map-menu')menu('home-menu');else if(ui==='multiplayer-menu')menu('home-menu');else if(ui==='room-menu'){quitMpSession();enter.disabled=!selected;menu('multiplayer-menu');}else if(ui==='add-menu'||ui==='delete-menu')menu('map-menu');else if(ui.endsWith('-menu')&&ui!=='home-menu'&&ui!=='pause-menu')menu('settings-menu');}
+    else if(event.code==='Escape'){if(ui==='loading-menu')cancelLoading();else if(ui==='pack-menu')menu(packReturn);else if(ui==='help-menu')menu(helpReturn);else if(ui==='map-menu')menu('home-menu');else if(ui==='multiplayer-menu')menu('home-menu');else if(ui==='room-menu')$('room-back').click();else if(ui==='add-menu'||ui==='delete-menu')menu('map-menu');else if(ui.endsWith('-menu')&&ui!=='home-menu'&&ui!=='pause-menu')menu('settings-menu');}
     else if(ui==='map-menu'&&event.target instanceof HTMLElement&&!event.target.closest('input,select')){const buttons=[...document.querySelectorAll<HTMLButtonElement>('[data-world]')];if(event.code==='ArrowDown'||event.code==='ArrowUp'){event.preventDefault();const index=buttons.findIndex(b=>b.dataset.world===selected),next=buttons[Math.max(0,Math.min(buttons.length-1,index+(event.code==='ArrowDown'?1:-1)))];if(next){selectEntry(next.dataset.world!);next.focus();next.scrollIntoView({block:'nearest'});}}else if(event.code==='Enter'&&selected&&event.target.id!=='enter')void openSelected();}
   });
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();pause();report('Rendering was interrupted. Please reload the page.');});
@@ -562,7 +688,7 @@ async function init() {
       stepPosition=[...p];wasGrounded=m.grounded;
     }
     if(audio.error&&audio.error!==lastAudioError){lastAudioError=audio.error;report(audio.error);}
-    if(world&&worldReady){weather.update(dt,camera.position,world,!!player?.active,camera);if(weather.mode!==config.weather){config.weather=weather.mode;$<HTMLSelectElement>('weather').value=weather.mode;try{localStorage.setItem('world-settings',JSON.stringify(config));}catch{/* private mode */}}if(weather.consumeThunder())audio.effect('thunder',.8);}
+    if(world&&worldReady){weather.update(dt,camera.position,world,!!player?.active,camera);if(!(mpActive&&mpRole==='guest')&&weather.mode!==config.weather){config.weather=weather.mode;$<HTMLSelectElement>('weather').value=weather.mode;try{localStorage.setItem('world-settings',JSON.stringify(config));}catch{/* private mode */}}if(weather.consumeThunder())audio.effect('thunder',.8);}
     sky.update(player?.active?dt:0,camera.position,fog,config.legacy,config.view*16,weather);
     if(player&&world){const light=world.light(...player.eye.toArray());assets.entityLight.value.set((light>>4)/15,(light&15)/15);}
     const underwater=!!player&&world?.voxels.get(Math.floor(camera.position.x),Math.floor(camera.position.y),Math.floor(camera.position.z));
@@ -575,6 +701,12 @@ async function init() {
     if(debug&&player&&world)$('debug').textContent=`${fps} FPS\nXYZ ${player.position.map(n=>n.toFixed(1)).join(' / ')}\n${world.data.name}\n${t(player.movement.flying?'Flying':player.movement.swimming?'Swimming':'Walking')}`;
   });
   await refreshList();menu('home-menu');$('menus').inert=false;$('menus').removeAttribute('aria-busy');
+  if(location.hash.startsWith('#join=')){
+    const key=keyFromLink(location.href);openMultiplayer();
+    history.replaceState(history.state,'',location.pathname+location.search);
+    if(key){$<HTMLInputElement>('room-code-input').value=key;$('join-room').focus();}
+    else showRoomError();
+  }
   if(new URLSearchParams(location.search).has('debug'))Object.defineProperty(window,'mcViewer',{configurable:true,get:()=>({touch,player,world,renderer,viewRenderer,mobileHome,skins,scene,camera,assets,sky,audio,weather,hud,config,controls,held,outline,debris,store,resourcePack,records,presence,attachMpChannel,mpGate:()=>mpGate,gateJoinWorld})});
 }
 void init().catch(report);

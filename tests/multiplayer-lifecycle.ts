@@ -142,7 +142,7 @@ import {languages, type Catalog} from '../src/ui/Language.ts';
     'syncMpProgress',
     'leaveMultiplayer',
     'quitMpSession',
-    'onclose',
+    "addEventListener('close'",
     // End-to-end wiring: edits, framed transfer, host serve, peer close.
     "kind==='edit'",
     'applyRemoteEdit',
@@ -157,7 +157,7 @@ import {languages, type Catalog} from '../src/ui/Language.ts';
     'parseRoomCode',
     "'Invalid room code'",
     'world-announce',
-    'announceMessage',
+    'snapshot-ready',
     'room-error',
     'transfer-progress',
     'signal-connect',

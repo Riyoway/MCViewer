@@ -29,10 +29,10 @@ export class World {
   readonly edits:EditStore;readonly building:Building;private terrainTiles=new Set<number>();private dirty=new Set<string>();
   private worker?:Worker;private job?:EditJob;private revision=0;private lightEdits=new Map<string,Vec3>();private ready:EditResult['meshes']=[];
   radius=6;error='';
-  constructor(readonly assets:AssetManager,readonly name:string,private source?:WorldSource,private onEdit?:(changes:BlockChange[])=>void) {
+  constructor(readonly assets:AssetManager,readonly name:string,private source?:WorldSource,private onEdit?:(changes:BlockChange[])=>void,edits=new EditStore(name)) {
     this.data=assets.manifest.worlds[name];if(!this.data)throw new Error(`No worlds found: ${name}`);
     this.collision=new Collision(this.voxels,assets.manifest.blocks);
-    this.edits=new EditStore(name);this.building=new Building(this.voxels,assets.manifest,this.data.theme??(name.startsWith('tutorial')?'vanilla':name),p=>this.validPosition(p),changes=>this.onEdit?.(changes));
+    this.edits=edits;this.building=new Building(this.voxels,assets.manifest,this.data.theme??(name.startsWith('tutorial')?'vanilla':name),p=>this.validPosition(p));
     for(const block of assets.manifest.blocks)if(block){for(const tile of [...block.tiles,...block.fluidTiles??[]])this.terrainTiles.add(tile);for(const element of block.elements)for(const face of Object.values(element.faces))if(face)this.terrainTiles.add(face.tile);}
     for(const column of this.data.chunks)this.columns.set(`${column.origin[0]/16},${column.origin[2]/16}`,column);
     this.collision.loaded=(x,z)=>this.loaded.has(`${Math.floor(x/16)},${Math.floor(z/16)}`);
@@ -119,11 +119,20 @@ export class World {
     const clone=mesh.clone();clone.userData.door=true;return clone;
   }
   target(eye:Vec3,direction:Vec3):BlockHit|null{return traceBlock(this.voxels,this.assets.manifest.blocks,eye,direction);}
-  private validPosition(p:Vec3){const bounds=this.data.bounds??{min:[-Infinity,0,-Infinity],max:[Infinity,320,Infinity]};return p.every((n,i)=>Number.isInteger(n)&&n>=bounds.min[i]&&n<bounds.max[i])&&this.collision.loaded(p[0],p[2]);}
+  private inBounds(p:Vec3){const bounds=this.data.bounds??{min:[-Infinity,0,-Infinity],max:[Infinity,320,Infinity]};return p.every((n,i)=>Number.isInteger(n)&&n>=bounds.min[i]&&n<bounds.max[i]);}
+  private validPosition(p:Vec3){return this.inBounds(p)&&this.collision.loaded(p[0],p[2]);}
   destroy(hit:BlockHit){const changes=this.building.destroy(hit);return changes.length?this.change(changes):false;}
   place(item:string,hit:BlockHit,direction:Vec3,player:Vec3){const changes=this.building.place(item,hit,direction,player);return changes?this.change(changes):false;}
-  /** Remote-authority write: validated host edits land through the same setBlock path. */
-  applyRemote(changes:BlockChange[]){return changes.length?this.change(changes):false;}
+  applyRemote(changes:BlockChange[]){
+    const blocks=this.assets.manifest.blocks;
+    if(!changes.length||changes.some(({position:p,id})=>!this.inBounds(p)||!this.columns.has(`${p[0]>>4},${p[2]>>4}`)||id!==0&&blocks[id]?.theme!==this.building.theme))return false;
+    const positions:Vec3[]=[];
+    for(const change of changes){const {position:p,id}=change;
+      if(!this.collision.loaded(p[0],p[2]))this.edits.stage(p,id?blocks[id].state:null);
+      else if(this.setBlock(change))positions.push(p);
+    }
+    this.finishChanges(positions);return true;
+  }
   private markDirty(p:Vec3){for(let y=Math.max(this.data.bounds?.min[1]??0,p[1]-1)>>4;y<=(p[1]+1)>>4;y++)for(let z=(p[2]-1)>>4;z<=(p[2]+1)>>4;z++)for(let x=(p[0]-1)>>4;x<=(p[0]+1)>>4;x++)this.dirty.add(`${x},${y},${z}`);}
   private refreshSurface(p:Vec3){const column=this.loaded.get(`${p[0]>>4},${p[2]>>4}`);if(!column)return;const index=(p[2]&15)*16+(p[0]&15);column.surface[index]=this.data.bounds?.min[1]??0;column.rainSurface[index]=this.data.bounds?.min[1]??0;
     for(let y=this.data.bounds?.min[1]??0;y<(this.data.bounds?.max[1]??320);y++){const block=this.assets.manifest.blocks[this.voxels.get(p[0],y,p[2])];if(block?.solid||block?.fluid){column.surface[index]=Math.max(column.surface[index],y+(block.fluid?1:Math.max(0,...block.collision.map(box=>box.to[1]))));column.rainSurface[index]=y+1;}}
@@ -134,10 +143,12 @@ export class World {
     const doorKey=p.join(','),oldMesh=this.doorMeshes.get(doorKey);if(oldMesh){oldMesh.removeFromParent();this.doorMeshes.delete(doorKey);}
     if(/door$/.test(this.assets.manifest.blocks[id]?.name??'')&&column){const mesh=this.door(id,this.light(...p));mesh.position.set(...p);column.group.add(mesh);this.doorMeshes.set(doorKey,mesh);}return true;
   }
-  private change(changes:BlockChange[]){const positions:Vec3[]=[];for(const change of changes)if(this.setBlock(change))positions.push(change.position);if(!positions.length)return false;
+  private finishChanges(positions:Vec3[]){if(positions.length){this.revision++;this.refreshLighting(positions);this.pumpEdits();}}
+  private change(changes:BlockChange[],neighbors=true){const positions:Vec3[]=[];for(const change of changes)if(this.setBlock(change))positions.push(change.position);if(!positions.length)return false;
     // Connected shapes and unsupported attachments are local, deterministic updates.
-    let frontier=positions;for(let pass=0;pass<4&&frontier.length;pass++){const next:Vec3[]=[];for(const p of frontier)for(const change of this.building.neighbors(p))if(this.setBlock(change)){next.push(change.position);positions.push(change.position);}frontier=next;}
-    this.revision++;this.refreshLighting(positions);this.pumpEdits();
+    if(neighbors){let frontier=[...positions];for(let pass=0;pass<4&&frontier.length;pass++){const next:Vec3[]=[];for(const p of frontier)for(const change of this.building.neighbors(p))if(this.setBlock(change)){next.push(change.position);positions.push(change.position);}frontier=next;}}
+    this.finishChanges(positions);
+    if(this.onEdit){const edits=new Map<string,BlockChange>();for(const p of positions)edits.set(p.join(','),{position:p,id:this.voxels.get(...p)});this.onEdit([...edits.values()]);}
     return true;
   }
   private pumpEdits(){
@@ -173,13 +184,13 @@ export class World {
   interact(eye:Vec3,direction:Vec3):'door_open'|'door_close'|null {
     const hit=this.target(eye,direction);if(!hit)return null;const p=hit.position,block=this.assets.manifest.blocks[hit.id];
       if(/door$/.test(block.name)&&!block.name.startsWith('iron_')) {
-        const open=!block.state.includes('open=true'),half=block.state.includes('half=upper')?'upper':'lower';
+        const open=!block.state.includes('open=true'),half=block.state.includes('half=upper')?'upper':'lower',changes:BlockChange[]=[];
         for(const y of block.name.endsWith('trapdoor')?[p[1]]:[p[1],p[1]+(half==='upper'?-1:1)]) {
           const old=this.voxels.get(p[0],y,p[2]),b=this.assets.manifest.blocks[old];if(!b||b.name!==block.name)continue;
           const state=b.state.replace(/open=(true|false)/,`open=${open}`),newId=this.assets.manifest.lookup[`${b.theme}:${state}`];if(!newId)continue;
-          this.edits.record([p[0],y,p[2]],old,newId,this.assets.manifest);this.voxels.set(p[0],y,p[2],newId);const mesh=this.doorMeshes.get(`${p[0]},${y},${p[2]}`);if(mesh)mesh.geometry=this.door(newId,this.light(p[0],y,p[2])).geometry;
+          changes.push({position:[p[0],y,p[2]],id:newId});
         }
-        this.revision++;return open?'door_open':'door_close';
+        if(this.change(changes,false))return open?'door_open':'door_close';
       }
     return null;
   }
