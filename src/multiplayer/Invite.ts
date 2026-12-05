@@ -59,10 +59,12 @@ export async function openInvite(key:string,host:boolean,signal:AbortSignal,avai
   const watch=(connection:DataConnection)=>{
     if(active||connection.label!=='mcviewer-v1'||connection.serialization!=='raw'||!connection.reliable){connection.close();return;}
     active=connection;
+    const rtc=connection.peerConnection;
+    const joinFailure=()=>rtc?.remoteDescription?WEBRTC_UNREACHABLE:HOST_UNREACHABLE;
     const drop=()=>{
       if(stopped||active!==connection)return;
       active=undefined;clearTimeout(channelDeadline);
-      if(!host&&!joined)fail(WEBRTC_UNREACHABLE);
+      if(!host&&!joined)fail(joinFailure());
     };
     connection.on('close',drop);
     connection.on('error',()=>{connection.close();drop();});
@@ -73,7 +75,7 @@ export async function openInvite(key:string,host:boolean,signal:AbortSignal,avai
     });
     channelDeadline=setTimeout(()=>{
       if(active!==connection||connection.open)return;
-      closePending();if(!host)fail(WEBRTC_UNREACHABLE);
+      const message=joinFailure();closePending();if(!host)fail(message);
     },40_000);
   };
   function connectGuest(){
