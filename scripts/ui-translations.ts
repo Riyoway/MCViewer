@@ -239,6 +239,8 @@ export const translations:Record<string,[string,string,string,string]>={
   'Invite link':['招待リンク','邀请链接','邀請連結','초대 링크'],
   'Copy invite link':['招待リンクをコピー','复制邀请链接','複製邀請連結','초대 링크 복사'],
   'Manual connection':['手動接続','手动连接','手動連線','수동 연결'],
+  'Reconnecting to the signaling server...':['接続サーバーに再接続中…','正在重新连接信令服务器…','正在重新連線至信令伺服器…','시그널링 서버에 다시 연결 중…'],
+  'Could not establish a WebRTC connection. Check both networks and try again.':['WebRTC で接続できませんでした。両方のネットワークを確認して、もう一度お試しください。','无法建立 WebRTC 连接。请检查双方的网络后重试。','無法建立 WebRTC 連線。請檢查雙方的網路後再試一次。','WebRTC 연결에 실패했습니다. 양쪽 네트워크를 확인한 후 다시 시도하세요.'],
   'Connecting to the signaling server...':['接続サーバーに接続中…','正在连接信令服务器…','正在連線至信令伺服器…','시그널링 서버에 연결 중…'],
   'Waiting for the host to open the world.':['ホストがワールドを開くのを待っています。','正在等待房主打开世界。','正在等待房主開啟世界。','호스트가 월드를 열기를 기다리는 중입니다.'],
   'Connecting to the host...':['ホストに接続中…','正在连接房主…','正在連線至房主…','호스트에 연결 중…'],

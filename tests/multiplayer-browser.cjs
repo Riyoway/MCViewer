@@ -14,6 +14,21 @@ async function ready(page,url){
     const host=await browser.newPage({viewport:{width:960,height:540},hasTouch:true});
     const guest=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
     const errors=[];
+    const testRetry=process.env.MULTIPLAYER_TEST_SIGNAL_RETRY==='1';
+    let guestSockets=0,hostSockets=0,closeHostSignal;
+    if(testRetry){
+      const isBroker=url=>url.hostname==='0.peerjs.com';
+      await guest.routeWebSocket(isBroker,async socket=>{
+        if(++guestSockets===1)await socket.close({code:1012,reason:'Simulated signaling interruption'});
+        else socket.connectToServer();
+      });
+      await host.routeWebSocket(isBroker,socket=>{
+        const server=socket.connectToServer();hostSockets++;
+        if(hostSockets===1)closeHostSignal=async()=>{
+          await Promise.all([socket.close({code:1012}),server.close({code:1012})]);
+        };
+      });
+    }
     for(const page of [host,guest]){
       page.on('pageerror',error=>errors.push(error.message));
       await page.addInitScript(()=>{
@@ -72,6 +87,18 @@ async function ready(page,url){
     await guest.waitForFunction(({position,id})=>window.mcViewer.world?.voxels.get(...position)===id,edit,{timeout:90_000});
     await host.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
     await guest.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
+    if(testRetry){
+      assert(guestSockets>=2,'The guest retries a failed first signaling connection');
+      await closeHostSignal();
+      await host.keyboard.press('Escape');
+      await host.locator('#pause-room').click();
+      await host.locator('#copy-invite').waitFor({timeout:35_000});
+      assert(hostSockets>=2,'The active host re-registers with the signaling server');
+      await host.locator('#copy-invite').click();
+      assert.equal(await host.locator('#invite-url').inputValue(),invite,'The host keeps the same invite link');
+      await host.locator('#room-play').click();
+      assert.equal(await guest.evaluate(()=>window.mcViewer.presence.size),1,'The live WebRTC session survives the signaling restart');
+    }
     assert(await guest.evaluate(({position,id})=>window.mcViewer.world.destroy({position,id}),edit));
     await host.waitForFunction(({position})=>window.mcViewer.world.voxels.get(...position)===0,edit,{timeout:15_000});
     await guest.keyboard.press('Escape');
@@ -112,6 +139,7 @@ async function ready(page,url){
       console.log('Manual WebRTC exchange transferred and opened the host’s imported ZIP without saving a copy in the guest’s library.');
     }
     assert.deepEqual(errors,[]);
+    if(testRetry)console.log('Invite recovered after an initial guest outage and a live host signaling disconnect.');
     console.log('WebRTC invite opened a two-player room, loaded host edits, synced a guest edit, and removed the guest on departure.');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

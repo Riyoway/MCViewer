@@ -49,7 +49,7 @@ Touch sensitivity, mode, size, opacity, joystick lock and auto jump are under
 
 The room synchronizes player positions, block edits, time and weather. The host keeps the shared edits. Guest edits during the session are applied to the host's world and the guest's temporary copy. Samples load from the asset CDN. Hosting an imported world sends its selected world files directly to the guest over WebRTC, with a 128 MiB limit. Share the invite only with the person you want to give access to those files and edits. Resource packs stay local.
 
-Invite links use [PeerServer Cloud](https://peerjs.com/server/cloud) for connection setup by default. A deployment can use its own PeerServer and TURN configuration through [.env.example](.env.example). If signaling is unavailable, select **Manual connection** before creating a room and exchange the displayed Offer and Answer. Manual connection still requires the browsers to establish a WebRTC connection.
+Invite links use [PeerServer Cloud](https://peerjs.com/server/cloud) for connection setup by default. If signaling is unavailable, select **Manual connection** before creating a room and exchange the displayed Offer and Answer. Both modes use WebRTC. Networks that block direct connections require a TURN relay, configured through [.env.example](.env.example). [PeerJS discontinued its public TURN relay](https://github.com/orgs/peers/discussions/1172).
 
 ## Development
 
@@ -70,7 +70,7 @@ npm run build
 npm run preview
 ```
 
-With the development server on port 5180, `npm run test:multiplayer-browser` checks the invite, shared edits and disconnect in two browser contexts. Set `BROWSER_CHANNEL` to use a different Chromium installation or `MULTIPLAYER_WORLD_ZIP` to also test manual signaling and transfer of an imported Java world.
+With the development server on port 5180, `npm run test:multiplayer-browser` checks the invite, shared edits and disconnect in two browser contexts. Set `MULTIPLAYER_TEST_SIGNAL_RETRY=1` to simulate drops with PeerServer Cloud, `BROWSER_CHANNEL` to use a different Chromium installation or `MULTIPLAYER_WORLD_ZIP` to test manual signaling and transfer of an imported Java world.
 
 The default tests run without the original asset files or CDN access. They cover source types, movement/collision, skies/clouds, gamma, localization and hosting safeguards. The complete asset integration checks remain available as `npm run test:assets`; they require the separately maintained source and generated asset workspaces. See [asset maintenance](docs/assets.md).
 

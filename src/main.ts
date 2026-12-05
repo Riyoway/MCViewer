@@ -164,7 +164,7 @@ async function init() {
     setLiteral($('room-world'), worldName);
     setText($('room-status'), 'Waiting for connection...');
     for(const id of ['manual-fields','manual-hint','signal-connect'])$(id).hidden=mpAutomatic;
-    $('copy-invite').hidden=!mpAutomatic||mpRole!=='host';
+    $('copy-invite').hidden=!mpAutomatic||mpRole!=='host'||!mpListening;
     $('invite-url').hidden=true;
     $<HTMLProgressElement>('transfer-progress').hidden = true;
     menu('room-menu');
@@ -174,16 +174,19 @@ async function init() {
     setLiteral($('room-world'), label);
     if(name) mpWorldName = name;
   };
+  const updateInviteStatus=()=>{
+    $('copy-invite').hidden=!mpListening;
+    setText($('room-steps'),mpListening?'Share the invite link and keep this tab open.':'Reconnecting to the signaling server...');
+    syncMpEnter();
+  };
   const startAutomatic=(key:string,host:boolean):void=>{
     mpAutomatic=true;mpNonce=key;mpActive=true;mpRole=host?'host':'guest';
     const session=mpSession=new AbortController();
     showRoom(key,host?worldLabel(mpHostedId):'');
-    $('copy-invite').hidden=true;
     setText($('room-steps'),host?'Connecting to the signaling server...':'Connecting to the host...');
     syncMpEnter();
-    void openInvite(key,host,session.signal,()=>{
-      mpListening=true;$('copy-invite').hidden=false;
-      setText($('room-steps'),'Share the invite link and keep this tab open.');syncMpEnter();
+    void openInvite(key,host,session.signal,online=>{
+      mpListening=online;updateInviteStatus();
     },(channel,peer)=>attachMpChannel(channel,host?'host':'guest',peer),message=>{
       if(ui==='room-menu'&&!entered){quitMpSession();showRoomError(message);menu('multiplayer-menu');}
       else leaveMultiplayer(message);
@@ -661,7 +664,7 @@ async function init() {
     if(!selected)return;mpGate=null;captureLoading();const opened=await choose(selected);if(opened&&world===opened)play();}
   const play=()=>{if(!player||!worldReady)return;if(mpGate&&!mpGate.canPlay)return;entered=true;menu('playing');document.body.classList.add('playing');document.body.classList.remove('pause-background');$('hud').hidden=false;$('menus').inert=true;hud.hide();canvas.focus({preventScroll:true});setText($('resume'),'Back to World');if(!touch?.enabled&&!player.locked)void player.lock().catch(()=>{/* Keep the world visible; a canvas click retries pointer lock. */});void audio.start().catch(report);};
   enter.addEventListener('click',()=>void openSelected());$('resume').addEventListener('click',play);
-  $('pause-room').onclick=()=>{showRoom(mpNonce,worldLabel(mpHostedId));setText($('room-steps'),'Share the invite link and keep this tab open.');if(mpAnnounced)setText($('room-status'),'World ready');syncMpEnter();};
+  $('pause-room').onclick=()=>{showRoom(mpNonce,worldLabel(mpHostedId));if(mpAnnounced)setText($('room-status'),'World ready');updateInviteStatus();};
   const cancelLoading=()=>{request++;document.exitPointerLock?.();pendingImport?.dispose();pendingImport=undefined;quitMpSession();worldReady=false;if(world){scene.remove(world.root);world.dispose();world=null;}entered=false;menu('map-menu');void refreshList();};$('cancel-loading').onclick=cancelLoading;
   $('respawn').addEventListener('click',()=>{spawn();play();});
   $('reset-map').addEventListener('click',()=>{if(!worldReady||!world)return;setLiteral($('reset-map-name'),world.data.name);menu('reset-menu');$('cancel-reset').focus();});

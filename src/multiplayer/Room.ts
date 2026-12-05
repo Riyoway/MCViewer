@@ -37,7 +37,7 @@ export function parseRoomCode(code: string): RoomInfo {
 
 /** Shown when the guest cannot open a channel: host gone, stale blob, or blocked network. */
 export const HOST_UNREACHABLE = 'Could not reach the host. Ask for a fresh code and keep the host screen open.';
-export const stunServer={urls:'stun:stun.l.google.com:19302'};
+export const stunServers=[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'}];
 
 /**
  * Optional relay for networks where peers cannot reach each other directly.
@@ -64,7 +64,7 @@ function resolvePeer(input?: RTCPeerConnection | (() => RTCPeerConnection)): RTC
   const Factory = (globalThis as {RTCPeerConnection?: new (...args: unknown[]) => RTCPeerConnection}).RTCPeerConnection;
   if(!Factory) throw new Error('RTCPeerConnection is unavailable in this environment (browser-only).');
   const servers = defaultIceServers();
-  return new Factory({iceServers:[stunServer,...(servers??[])]});
+  return new Factory({iceServers:[...stunServers,...(servers??[])]});
 }
 
 /**
