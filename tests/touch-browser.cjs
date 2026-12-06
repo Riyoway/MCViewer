@@ -40,6 +40,15 @@ const fs=require('node:fs');fs.mkdirSync('test-results/touch',{recursive:true});
  await page.locator('.inventory-slot').nth(9).tap();assert(await page.evaluate(()=>window.mcViewer.hud.inventory.hotbar[2]!==null),'Touch catalog assigns selected slot');
  await page.screenshot({path:'test-results/touch/mobile-inventory.png'});await page.locator('#touch-inventory-close').tap();assert.equal(await page.evaluate(()=>window.mcViewer.player.active),true);
  await page.locator('.touch-pause').tap();await page.locator('#pause-menu').waitFor({state:'visible'});assert.equal(await page.evaluate(()=>window.mcViewer.player.active),false);
+ const paused=await page.evaluate(()=>new Promise(resolve=>{
+  const {player,sky}=window.mcViewer;
+  const snapshot=()=>[...player.position,sky.time];
+  const before=snapshot();
+  let frames=0;
+  const check=()=>{if(++frames===10)resolve([before,snapshot()]);else requestAnimationFrame(check);};
+  requestAnimationFrame(check);
+ }));
+ assert.deepEqual(paused[0],paused[1],'A solo pause freezes position and daylight');
  await page.locator('#pause-settings').tap();await page.locator('[data-submenu="controls-menu"]').tap();await page.locator('[data-submenu="touch-menu"]').tap();
  await page.screenshot({path:'test-results/touch/mobile-settings.png'});
  await page.locator('label:has(#touchMode)').tap();assert.equal(await page.evaluate(()=>window.mcViewer.config.touchMode),'dpad-tap');

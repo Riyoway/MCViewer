@@ -8,6 +8,35 @@ async function ready(page,url){
   await page.goto(url);await page.waitForFunction(()=>window.mcViewer,null,{timeout:90_000});
 }
 
+async function openMenuWhileFalling(page,peer,menuButton,menu){
+  const button=page.locator(menuButton);
+  await button.evaluate(element=>element.addEventListener('pointerdown',()=>{
+    const {player,world}=window.mcViewer;
+    player.position[1]=Math.max(player.position[1],world.data.spawn[1])+12;
+    player.update(0);
+    Object.assign(player.movement,{vx:.16,vy:-.15,vz:0,flying:false,grounded:false});
+    player.keys.add('KeyW');
+    player.touch.jump=true;
+    window.menuStart=[...player.position];
+  },{once:true,capture:true}));
+  await button.tap();
+  await page.locator(menu).waitFor();
+  const {id,x,y}=await page.evaluate(()=>{
+    const {player,presence}=window.mcViewer;
+    if(player.active||player.keys.size||player.touch.jump)throw new Error('Gameplay input must be released while the menu is open');
+    return {id:presence.localId,x:window.menuStart[0],y:window.menuStart[1]};
+  });
+  await page.waitForFunction(({x,y})=>{
+    const {position}=window.mcViewer.player;
+    return position[0]>x+.05&&position[1]<y-.5;
+  },{x,y});
+  await peer.waitForFunction(({id,x,y})=>{
+    const pose=window.mcViewer.presence.remote(id);
+    return pose&&pose.x>x+.05&&pose.y<y-.5;
+  },{id,x,y});
+  assert(await page.locator(menu).isVisible());
+}
+
 (async()=>{
   const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'msedge',headless:true});
   try{
@@ -87,6 +116,28 @@ async function ready(page,url){
     await guest.waitForFunction(({position,id})=>window.mcViewer.world?.voxels.get(...position)===id,edit,{timeout:90_000});
     await host.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
     await guest.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
+    await openMenuWhileFalling(host,guest,'.touch-pause','#pause-menu');
+    await host.evaluate(()=>{
+      const {sky,weather}=window.mcViewer;
+      sky.time=6000;
+      sky.cycle=true;
+      weather.setMode('clear');
+      Object.assign(weather,{cycle:true,minutes:1,cycleTime:59.99});
+    });
+    await guest.waitForFunction(()=>{
+      const {sky,weather}=window.mcViewer;
+      return sky.time>6005&&sky.time<6200&&weather.mode!=='clear';
+    });
+    assert(await host.locator('#pause-menu').isVisible());
+    await host.evaluate(()=>{
+      const {weather}=window.mcViewer;
+      weather.cycle=false;
+      weather.setMode('clear');
+    });
+    await host.locator('#resume').tap();
+    await openMenuWhileFalling(guest,host,'.touch-inventory','#inventory-screen');
+    await guest.locator('#touch-inventory-close').tap();
+    console.log('Movement and pose sync continued while the host paused and the guest opened the inventory. Daylight and weather synced while the host paused.');
     if(testRetry){
       assert(guestSockets>=2,'The guest retries a failed first signaling connection');
       await closeHostSignal();
