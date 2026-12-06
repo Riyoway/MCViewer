@@ -32,6 +32,21 @@ async function checkRemoteAnimations(actor,observer){
 }
 
 async function openMenuWhileFalling(page,peer,menuButton,menu){
+  const id=await page.evaluate(()=>window.mcViewer.presence.localId);
+  await peer.evaluate(id=>{
+    const entry=()=>window.mcViewer.presence.remotes.get(id);
+    let lastX=entry().model.root.position.x;
+    window.interpolatedFrames=0;
+    const deadline=performance.now()+10_000;
+    const watch=()=>{
+      const pose=entry();
+      const x=pose.model.root.position.x;
+      if(x>lastX+.005&&x<pose.x-.005)window.interpolatedFrames++;
+      lastX=x;
+      if(window.interpolatedFrames<2&&performance.now()<deadline)requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  },id);
   const button=page.locator(menuButton);
   await button.evaluate(element=>element.addEventListener('pointerdown',()=>{
     const {player,world}=window.mcViewer;
@@ -44,10 +59,10 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
   },{once:true,capture:true}));
   await button.tap();
   await page.locator(menu).waitFor();
-  const {id,x,y}=await page.evaluate(()=>{
-    const {player,presence}=window.mcViewer;
+  const {x,y}=await page.evaluate(()=>{
+    const {player}=window.mcViewer;
     if(player.active||player.keys.size||player.touch.jump)throw new Error('Gameplay input must be released while the menu is open');
-    return {id:presence.localId,x:window.menuStart[0],y:window.menuStart[1]};
+    return {x:window.menuStart[0],y:window.menuStart[1]};
   });
   await page.waitForFunction(({x,y})=>{
     const {position}=window.mcViewer.player;
@@ -57,6 +72,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     const pose=window.mcViewer.presence.remote(id);
     return pose&&pose.x>x+.05&&pose.y<y-.5;
   },{id,x,y});
+  await peer.waitForFunction(()=>window.interpolatedFrames>=2,null,{timeout:10_000});
   assert(await page.locator(menu).isVisible());
 }
 
@@ -163,7 +179,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     await host.locator('#resume').tap();
     await openMenuWhileFalling(guest,host,'.touch-inventory','#inventory-screen');
     await guest.locator('#touch-inventory-close').tap();
-    console.log('Movement and pose sync continued while the host paused and the guest opened the inventory. Daylight and weather synced while the host paused.');
+    console.log('Both players saw smoothly interpolated movement while the host paused and the guest opened the inventory. Daylight and weather stayed in sync.');
     if(testRetry){
       assert(guestSockets>=2,'The guest retries a failed first signaling connection');
       await closeHostSignal();

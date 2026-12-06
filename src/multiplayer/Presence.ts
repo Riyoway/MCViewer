@@ -1,5 +1,4 @@
-// Share player poses at 10 Hz and immediately when an animation changes.
-// Only the newest snapshot for each peer drives its replica.
+// Share poses at 10 Hz and interpolate received positions at render speed.
 
 export interface PresencePayload {
   id: string;
@@ -11,6 +10,7 @@ export interface PresencePayload {
   seq: number;
   crouching?: boolean;
   swingCount?: number;
+  teleport?: boolean;
 }
 
 export interface LocalPose {
@@ -23,8 +23,9 @@ export interface LocalPose {
 export interface RemoteModel {
   readonly root: {readonly position: {set(x: number, y: number, z: number): void}; removeFromParent(): void};
   swing(restart?: boolean): void;
+  resetPose(yaw: number, pitch: number): void;
   tick(yaw: number, pitch: number, dx: number, dz: number): void;
-  update(dt: number, yaw: number, pitch: number, crouching: boolean): void;
+  update(dt: number, yaw: number, pitch: number, crouching: boolean, flying?: boolean, partialTick?: number): void;
 }
 
 export interface RemotePeer {
@@ -53,16 +54,26 @@ export interface EnvState {
   weather: EnvWeather;
 }
 
+type PoseSample = Pick<RemotePeer, 'x' | 'y' | 'z' | 'yaw' | 'pitch'> & {receivedAt: number};
+
 interface RemoteEntry extends RemotePeer {
   crouching: boolean;
   swingCount: number;
+  samples: PoseSample[];
+  walk: {x: number; z: number; elapsed: number};
   model?: RemoteModel;
 }
 
 const TICK_MS = 100;
+const RENDER_DELAY_MS = 150;
+const MAX_GAP_MS = 500;
+const MAX_STEP_DISTANCE = 16;
+const MAX_SAMPLES = 32;
+const MODEL_TICK_SECONDS = .05;
 const ENV_TICK_MS = 1000;
 const ENV_WEATHERS: readonly string[] = ['clear', 'rain', 'thunder', 'snow'];
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+const lerp = (a: number, b: number, fraction: number) => a + (b - a) * fraction;
 
 function clock(): number {
   const now = (globalThis as {performance?: {now(): number}}).performance;
@@ -74,6 +85,7 @@ export class Presence {
   private lastSend = -Infinity;
   private lastCrouch = false;
   private lastSwing = 0;
+  private teleportPending = false;
   private envSeq = 0;
   private lastEnvSend = -Infinity;
   private lastEnvSeq = -Infinity;
@@ -96,18 +108,24 @@ export class Presence {
     return {id: peer, seq, x, y, z, yaw, pitch};
   }
 
-  /** Send a snapshot every 100ms or when an animation changes. */
+  snapNextPose(): void {
+    this.teleportPending = true;
+  }
+
+  /** Send a snapshot every 100ms, and immediately for an animation change or teleport. */
   broadcastLocal(player: LocalPose, animation?: {crouching: boolean; swingCount: number}): boolean {
     const [x, y, z] = player.position;
     if(!finite(x) || !finite(y) || !finite(z) || !finite(player.yaw) || !finite(player.pitch)) return false;
     const now = (this.opts?.now ?? clock)();
     const crouching = animation?.crouching ?? false, swingCount = animation?.swingCount ?? 0;
-    if(now - this.lastSend < TICK_MS && crouching === this.lastCrouch && swingCount === this.lastSwing) return false;
+    if(!this.teleportPending && now - this.lastSend < TICK_MS && crouching === this.lastCrouch && swingCount === this.lastSwing) return false;
     this.lastSend = now;
     this.lastCrouch = crouching;
     this.lastSwing = swingCount;
     this.seq++;
     const payload: PresencePayload = {id: this.localId, x, y, z, yaw: player.yaw, pitch: player.pitch, seq: this.seq, ...animation};
+    if(this.teleportPending) payload.teleport = true;
+    this.teleportPending = false;
     this.send(JSON.stringify(payload));
     return true;
   }
@@ -124,7 +142,7 @@ export class Presence {
     return this.store(payload);
   }
 
-  private store({id, x, y, z, yaw, pitch, seq, crouching, swingCount}: PresencePayload): boolean {
+  private store({id, x, y, z, yaw, pitch, seq, crouching, swingCount, teleport}: PresencePayload): boolean {
     if(typeof id !== 'string' || id === this.localId || !finite(seq)) return false;
     if(!finite(x) || !finite(y) || !finite(z) || !finite(yaw) || !finite(pitch)) return false;
     const known = this.remotes.get(id);
@@ -133,20 +151,53 @@ export class Presence {
     const previousSwing = known?.swingCount ?? 0;
     const swing = finite(swingCount) && Number.isSafeInteger(swingCount) && swingCount > previousSwing ? swingCount : previousSwing;
     const crouch = crouching === true;
-    const dx = known ? x - known.x : 0, dz = known ? z - known.z : 0;
+    const receivedAt = (this.opts?.now ?? clock)();
+    const samples = known?.samples ?? [];
+    const last = samples.at(-1);
+    const snap = teleport === true || !last || receivedAt - last.receivedAt > MAX_GAP_MS
+      || Math.hypot(x - last.x, y - last.y, z - last.z) > MAX_STEP_DISTANCE;
+    if(snap) samples.length = 0;
+    // Resume from the held position if the render clock has caught up.
+    else if(receivedAt - last.receivedAt > RENDER_DELAY_MS) samples.push({...last, receivedAt: receivedAt - RENDER_DELAY_MS});
+    samples.push({x, y, z, yaw: yaw % (2 * Math.PI), pitch, receivedAt});
+    while(samples.length > MAX_SAMPLES) samples.shift();
+    const walk = known?.walk ?? {x, z, elapsed: 0};
     if(model) {
-      model.root.position.set(x, y, z);
+      if(snap) {
+        Object.assign(walk, {x, z, elapsed: 0});
+        model.root.position.set(x, y, z);
+        model.resetPose(yaw, pitch);
+      }
       // The first snapshot establishes a baseline for actions before joining.
       if(known && swing > previousSwing) model.swing(true);
-      model.tick(yaw, pitch, dx, dz);
-      model.update(0, yaw, pitch, crouch);
+      if(snap) model.update(0, yaw, pitch, crouch);
     }
-    this.remotes.set(id, {id, seq, x, y, z, yaw, pitch, crouching: crouch, swingCount: swing, model});
+    this.remotes.set(id, {id, seq, x, y, z, yaw, pitch, crouching: crouch, swingCount: swing, samples, walk, model});
     return true;
   }
 
   update(dt: number): void {
-    for(const {model, yaw, pitch, crouching} of this.remotes.values()) model?.update(dt, yaw, pitch, crouching);
+    const renderAt = (this.opts?.now ?? clock)() - RENDER_DELAY_MS;
+    for(const {model, crouching, samples, walk} of this.remotes.values()) {
+      if(!model) continue;
+      while(samples.length > 1 && samples[1].receivedAt <= renderAt) samples.shift();
+      const [from, to = from] = samples;
+      const duration = to.receivedAt - from.receivedAt;
+      const fraction = duration > 0 ? Math.max(0, (renderAt - from.receivedAt) / duration) : 0;
+      const x = lerp(from.x, to.x, fraction), y = lerp(from.y, to.y, fraction), z = lerp(from.z, to.z, fraction);
+      const turn = to.yaw - from.yaw;
+      const yaw = from.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * fraction;
+      const pitch = lerp(from.pitch, to.pitch, fraction);
+      model.root.position.set(x, y, z);
+      walk.elapsed += dt;
+      const ticks = Math.floor(walk.elapsed / MODEL_TICK_SECONDS);
+      if(ticks > 0) {
+        const dx = (x - walk.x) / ticks, dz = (z - walk.z) / ticks;
+        for(let tick = 0; tick < ticks; tick++) model.tick(yaw, pitch, dx, dz);
+        Object.assign(walk, {x, z, elapsed: walk.elapsed - ticks * MODEL_TICK_SECONDS});
+      }
+      model.update(dt, yaw, pitch, crouching, false, walk.elapsed / MODEL_TICK_SECONDS);
+    }
   }
 
   /** Detach every replica; map switches and disconnects drop stale remotes. */

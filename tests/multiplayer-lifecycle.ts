@@ -47,6 +47,7 @@ import {languages, type Catalog} from '../src/ui/Language.ts';
       removeFromParent() { detached.push(id); },
     },
     swing() {},
+    resetPose() {},
     tick() {},
     update() {},
   });

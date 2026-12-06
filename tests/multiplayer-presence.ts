@@ -25,6 +25,7 @@ const makeFake = (): FakeModel => {
   return model;
 };
 const tickOf = (model: FakeModel) => ({
+  resetPose() {},
   tick(yaw: number, pitch: number, dx: number, dz: number) { model.ticks.push([yaw, pitch, dx, dz]); },
   swing(restart?: boolean) { assert.equal(restart, true); model.swings++; },
   update(dt: number, _yaw: number, _pitch: number, crouching: boolean) { model.frames.push({dt, crouching}); },
@@ -82,14 +83,10 @@ assert.equal(remote.remote('a')!.x, 4);
 assert.equal(remote.applyRemote('b', [5, 65, 6], 1, 0.2, 7), true);
 assert.deepEqual([remote.remote('b')!.x, remote.remote('b')!.seq], [5, 7]);
 
-// Replica display: PlayerModel tick/update clone, positioned at the remote.
+// Replicas begin at the first pose. Movement targets are queued for rendering.
 const replica = fakes.get('a')!;
 assert.equal(fakes.size, 2, 'one replica per remote sender');
-assert.deepEqual([replica.x, replica.y, replica.z], [4, 64, 4], 'replica root follows latest position');
-assert(replica.ticks.length >= 2, 'replica tick driven per apply');
-assert.deepEqual(replica.ticks.at(-1)!.slice(0, 2), [0, 0], 'replica tick gets remote yaw/pitch');
-assert.equal(replica.ticks.at(-1)![2], 2, 'replica tick dx tracks movement (4-2)');
-assert(replica.frames.length >= 2, 'replica update driven per apply');
+assert.deepEqual([replica.x, replica.y, replica.z], [1, 64, 1], 'A packet alone cannot move the replica');
 
 // Local Movement/Collision untouched: broadcast only reads the local player.
 const frozen = Object.freeze({position: Object.freeze([0, 64, 0]) as unknown as [number, number, number], yaw: 0, pitch: 0});
@@ -102,6 +99,12 @@ assert.equal(local.broadcastLocal(player, crouched), false, 'Unchanged animation
 const crouchPacket = JSON.parse(sent.at(-1)!) as PresencePayload;
 assert.deepEqual({crouching: crouchPacket.crouching, swingCount: crouchPacket.swingCount}, crouched);
 assert.equal(local.broadcastLocal(player, {crouching: false, swingCount: 2}), true, 'Standing up sends immediately');
+local.snapNextPose();
+assert.equal(local.broadcastLocal(player, {crouching: false, swingCount: 2}), true, 'A teleport bypasses pose throttling');
+assert.equal(JSON.parse(sent.at(-1)!).teleport, true);
+now += 100;
+assert(local.broadcastLocal(player));
+assert.equal(JSON.parse(sent.at(-1)!).teleport, undefined, 'The next pose resumes normal movement');
 
 const pose = {...crouchPacket, id: 'animated'};
 assert(remote.applyRemote(pose));
@@ -115,10 +118,53 @@ assert.equal(animated.swings, 1, 'Repeated or stale snapshots cannot restart the
 remote.update(.16);
 assert.deepEqual(animated.frames.at(-1), {dt: .16, crouching: true}, 'Frames between packets advance the animation');
 assert(remote.applyRemote({...pose, seq: pose.seq + 3, crouching: false, swingCount: 3}));
-assert.deepEqual(animated.frames.at(-1), {dt: 0, crouching: false});
+remote.update(.02);
+assert.deepEqual(animated.frames.at(-1), {dt: .02, crouching: false});
 assert(remote.applyRemote({...pose, seq: pose.seq + 4, crouching: 1 as unknown as boolean, swingCount: 3.5}));
-assert.deepEqual(animated.frames.at(-1), {dt: 0, crouching: false}, 'Only boolean true sets crouching');
+remote.update(.02);
+assert.deepEqual(animated.frames.at(-1), {dt: .02, crouching: false}, 'Only boolean true sets crouching');
 assert.equal(animated.swings, 1, 'Invalid swing counters are ignored');
+
+// Movement continues between packets received at uneven intervals.
+const moving = makeFake();
+let receivedAt = 1000;
+const movement = new Presence('me', () => {}, {now: () => receivedAt, createModel: () => tickOf(moving)});
+const start = {id: 'walker', x: 0, y: 64, z: 0, yaw: 170 * Math.PI / 180, pitch: 0, seq: 1};
+assert(movement.applyRemote(start));
+receivedAt = 1100;
+assert(movement.applyRemote({...start, x: 1, y: 65, z: -1, yaw: -start.yaw, pitch: .2, seq: 2}));
+assert.equal(moving.x, 0, 'The incoming pose is buffered');
+assert.equal(movement.remote(start.id)!.x, 1, 'The latest network pose is still available immediately');
+receivedAt = 1200;
+movement.update(.05);
+assert.deepEqual([moving.x, moving.y, moving.z], [.5, 64.5, -.5]);
+const [yaw, pitch, dx, dz] = moving.ticks.at(-1)!;
+assert(Math.abs(Math.abs(yaw) - Math.PI) < .001, 'Turning across ±π follows the short arc');
+assert.deepEqual([pitch, dx, dz], [.1, .5, -.5], 'The walk cycle uses interpolated movement');
+receivedAt = 1220;
+assert(movement.applyRemote({...start, x: 2.2, y: 66.2, z: -2.2, seq: 3}));
+receivedAt = 1300;
+movement.update(.05);
+assert.equal(moving.x, 1.5, 'Interpolation follows timestamps when packet arrival varies');
+receivedAt = 1450;
+movement.update(.05);
+assert.equal(moving.x, 2.2, 'A delayed packet cannot move the player past their last known position');
+assert(movement.applyRemote({...start, x: 3.2, seq: 4}));
+movement.update(.05);
+assert.equal(moving.x, 2.2, 'A late packet resumes from the held pose without jumping ahead');
+receivedAt = 1525;
+movement.update(.05);
+assert.equal(moving.x, 2.7, 'Motion resumes smoothly after a late packet');
+assert(movement.applyRemote({...start, x: 1, seq: 5, teleport: true}));
+assert.deepEqual([moving.x, moving.y, moving.z], [1, 64, 0], 'Nearby teleports apply immediately');
+movement.update(.05);
+assert.equal(moving.x, 1, 'Old poses cannot pull a teleported player back');
+receivedAt = 2100;
+assert(movement.applyRemote({...start, x: 5, seq: 6}));
+assert.equal(moving.x, 5, 'A long interruption restarts interpolation from the fresh pose');
+receivedAt = 2200;
+assert(movement.applyRemote({...start, x: 30, seq: 7}));
+assert.equal(moving.x, 30, 'Large jumps from older clients snap without a teleport flag');
 
 // Leave: replica detached from the scene graph.
 assert.equal(remote.remove('a'), true);
@@ -126,4 +172,4 @@ assert.equal(replica.detached, true, 'replica root removed on leave');
 assert.equal(remote.remote('a'), undefined);
 assert.equal(remote.remove('a'), false, 'double remove is a no-op');
 
-console.log('Multiplayer presence passed: pose throttling, sequenced snapshots, crouch, swing, and replica updates.');
+console.log('Multiplayer presence passed: pose throttling, interpolation, teleports, crouch, and swing.');
