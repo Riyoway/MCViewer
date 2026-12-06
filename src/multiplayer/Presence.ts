@@ -1,8 +1,5 @@
-// 10Hz position sharing: {id,x,y,z,yaw,pitch,seq} over the Task 2
-// DataChannel, with senderID+seq dedup (latest-seq-wins) and one
-// PlayerModel replica per remote peer. Never touches the local
-// Movement/Collision: broadcast only reads, apply only poses replicas.
-import type {PlayerModel} from '../core/PlayerModel.ts';
+// Share player poses at 10 Hz and immediately when an animation changes.
+// Only the newest snapshot for each peer drives its replica.
 
 export interface PresencePayload {
   id: string;
@@ -12,6 +9,8 @@ export interface PresencePayload {
   yaw: number;
   pitch: number;
   seq: number;
+  crouching?: boolean;
+  swingCount?: number;
 }
 
 export interface LocalPose {
@@ -20,11 +19,12 @@ export interface LocalPose {
   readonly pitch: number;
 }
 
-/** Minimal PlayerModel surface remotes need (tick/update clone). */
+/** PlayerModel methods used to animate remote replicas. */
 export interface RemoteModel {
   readonly root: {readonly position: {set(x: number, y: number, z: number): void}; removeFromParent(): void};
+  swing(restart?: boolean): void;
   tick(yaw: number, pitch: number, dx: number, dz: number): void;
-  update(dt: number, yaw: number, pitch: number): void;
+  update(dt: number, yaw: number, pitch: number, crouching: boolean): void;
 }
 
 export interface RemotePeer {
@@ -54,6 +54,8 @@ export interface EnvState {
 }
 
 interface RemoteEntry extends RemotePeer {
+  crouching: boolean;
+  swingCount: number;
   model?: RemoteModel;
 }
 
@@ -70,6 +72,8 @@ function clock(): number {
 export class Presence {
   private seq = 0;
   private lastSend = -Infinity;
+  private lastCrouch = false;
+  private lastSwing = 0;
   private envSeq = 0;
   private lastEnvSend = -Infinity;
   private lastEnvSeq = -Infinity;
@@ -78,7 +82,7 @@ export class Presence {
   constructor(
     readonly localId: string,
     private readonly send: (text: string) => void,
-    private readonly opts?: {createModel?: (id: string) => RemoteModel | PlayerModel; now?: () => number},
+    private readonly opts?: {createModel?: (id: string) => RemoteModel; now?: () => number},
   ) {}
 
   get size(): number {
@@ -92,15 +96,18 @@ export class Presence {
     return {id: peer, seq, x, y, z, yaw, pitch};
   }
 
-  /** Read-only local pose -> {id,x,y,z,yaw,pitch,seq}, at most every 100ms (10Hz). */
-  broadcastLocal(player: LocalPose): boolean {
+  /** Send a snapshot every 100ms or when an animation changes. */
+  broadcastLocal(player: LocalPose, animation?: {crouching: boolean; swingCount: number}): boolean {
     const [x, y, z] = player.position;
     if(!finite(x) || !finite(y) || !finite(z) || !finite(player.yaw) || !finite(player.pitch)) return false;
-    const now = this.opts?.now ?? clock;
-    if(now() - this.lastSend < TICK_MS) return false;
-    this.lastSend = now();
+    const now = (this.opts?.now ?? clock)();
+    const crouching = animation?.crouching ?? false, swingCount = animation?.swingCount ?? 0;
+    if(now - this.lastSend < TICK_MS && crouching === this.lastCrouch && swingCount === this.lastSwing) return false;
+    this.lastSend = now;
+    this.lastCrouch = crouching;
+    this.lastSwing = swingCount;
     this.seq++;
-    const payload: PresencePayload = {id: this.localId, x, y, z, yaw: player.yaw, pitch: player.pitch, seq: this.seq};
+    const payload: PresencePayload = {id: this.localId, x, y, z, yaw: player.yaw, pitch: player.pitch, seq: this.seq, ...animation};
     this.send(JSON.stringify(payload));
     return true;
   }
@@ -109,31 +116,37 @@ export class Presence {
   applyRemote(id: string, pos: readonly number[], yaw: number, pitch: number, seq: number): boolean;
   applyRemote(payload: PresencePayload | string, pos?: readonly number[], yaw?: number, pitch?: number, seq?: number): boolean {
     if(typeof payload === 'string') {
-      if(payload === this.localId || !pos || seq === undefined) return false;
-      return this.store(payload, pos, yaw ?? 0, pitch ?? 0, seq);
+      if(!pos || seq === undefined) return false;
+      const [x, y, z] = pos;
+      return this.store({id: payload, x, y, z, yaw: yaw ?? 0, pitch: pitch ?? 0, seq});
     }
     if(!payload || typeof payload !== 'object') return false;
-    const {id, x, y, z} = payload;
-    if(typeof id !== 'string' || !finite(x) || !finite(y) || !finite(z) || !finite(payload.yaw) || !finite(payload.pitch) || !finite(payload.seq)) return false;
-    return this.store(id, [x, y, z], payload.yaw, payload.pitch, payload.seq);
+    return this.store(payload);
   }
 
-  private store(id: string, pos: readonly number[], yaw: number, pitch: number, seq: number): boolean {
-    if(id === this.localId || !finite(seq)) return false;
-    const [x, y, z] = pos;
+  private store({id, x, y, z, yaw, pitch, seq, crouching, swingCount}: PresencePayload): boolean {
+    if(typeof id !== 'string' || id === this.localId || !finite(seq)) return false;
     if(!finite(x) || !finite(y) || !finite(z) || !finite(yaw) || !finite(pitch)) return false;
     const known = this.remotes.get(id);
     if(known && seq <= known.seq) return false;
-    let model = known?.model;
-    if(!model && this.opts?.createModel) model = this.opts.createModel(id) as RemoteModel;
+    const model = known?.model ?? this.opts?.createModel?.(id);
+    const previousSwing = known?.swingCount ?? 0;
+    const swing = finite(swingCount) && Number.isSafeInteger(swingCount) && swingCount > previousSwing ? swingCount : previousSwing;
+    const crouch = crouching === true;
     const dx = known ? x - known.x : 0, dz = known ? z - known.z : 0;
     if(model) {
       model.root.position.set(x, y, z);
+      // The first snapshot establishes a baseline for actions before joining.
+      if(known && swing > previousSwing) model.swing(true);
       model.tick(yaw, pitch, dx, dz);
-      model.update(0, yaw, pitch);
+      model.update(0, yaw, pitch, crouch);
     }
-    this.remotes.set(id, {id, seq, x, y, z, yaw, pitch, model});
+    this.remotes.set(id, {id, seq, x, y, z, yaw, pitch, crouching: crouch, swingCount: swing, model});
     return true;
+  }
+
+  update(dt: number): void {
+    for(const {model, yaw, pitch, crouching} of this.remotes.values()) model?.update(dt, yaw, pitch, crouching);
   }
 
   /** Detach every replica; map switches and disconnects drop stale remotes. */

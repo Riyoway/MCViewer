@@ -22,6 +22,7 @@ export class PlayerModel {
   readonly leftLeg=new Group(); readonly rightLeg=new Group();
   readonly hand=new Group();
   private swingTime=.3;
+  private swings=0;
   private phase=0;private amount=0;private previousAmount=0;
   private bodyYaw=0;private previousBodyYaw=0;private headYaw=0;private previousHeadYaw=0;private headPitch=0;private previousHeadPitch=0;
   private age=0;private initialized=false;
@@ -73,7 +74,8 @@ export class PlayerModel {
       model.root.add(pivot);
     }
   }
-  swing(){if(this.swingTime>=.15)this.swingTime=0;}
+  swing(restart=false){if(restart||this.swingTime>=.15){this.swingTime=0;this.swings++;}}
+  get swingCount(){return this.swings;}
   get swingProgress(){return this.swingTime/.3;}
   resetPose(yaw:number,pitch:number){
     this.phase=this.amount=this.previousAmount=0;

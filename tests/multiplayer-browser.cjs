@@ -8,6 +8,29 @@ async function ready(page,url){
   await page.goto(url);await page.waitForFunction(()=>window.mcViewer,null,{timeout:90_000});
 }
 
+async function checkRemoteAnimations(actor,observer){
+  const id=await actor.evaluate(()=>window.mcViewer.presence.localId);
+  const sneak=actor.locator('.touch-sneak');
+  await sneak.tap();
+  await observer.waitForFunction(id=>window.mcViewer.presence.remotes.get(id)?.model.upper.rotation.x===-.5,id,{timeout:10_000});
+  await sneak.tap();
+  await observer.waitForFunction(id=>window.mcViewer.presence.remotes.get(id)?.model.upper.rotation.x===0,id,{timeout:10_000});
+
+  await observer.evaluate(id=>{
+    const {model}=window.mcViewer.presence.remotes.get(id);
+    window.remoteSwingFinished=false;
+    let armSwung=false;
+    const watch=()=>{
+      armSwung ||= model.rightArm.rotation.z<-.12;
+      if(armSwung&&model.swingProgress===1)window.remoteSwingFinished=true;
+      else requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  },id);
+  await actor.locator('.touch-attack').tap();
+  await observer.waitForFunction(()=>window.remoteSwingFinished,null,{timeout:10_000});
+}
+
 async function openMenuWhileFalling(page,peer,menuButton,menu){
   const button=page.locator(menuButton);
   await button.evaluate(element=>element.addEventListener('pointerdown',()=>{
@@ -61,7 +84,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     for(const page of [host,guest]){
       page.on('pageerror',error=>errors.push(error.message));
       await page.addInitScript(()=>{
-        localStorage.setItem('world-settings',JSON.stringify({volume:0,effects:0,view:1}));
+        localStorage.setItem('world-settings',JSON.stringify({volume:0,effects:0,view:1,touchMode:'joystick-crosshair'}));
         Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('Clipboard denied');}}});
       });
     }
@@ -116,6 +139,9 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     await guest.waitForFunction(({position,id})=>window.mcViewer.world?.voxels.get(...position)===id,edit,{timeout:90_000});
     await host.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
     await guest.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
+    await checkRemoteAnimations(host,guest);
+    await checkRemoteAnimations(guest,host);
+    console.log('Both players see the other crouch, stand up, and play a complete arm swing.');
     await openMenuWhileFalling(host,guest,'.touch-pause','#pause-menu');
     await host.evaluate(()=>{
       const {sky,weather}=window.mcViewer;

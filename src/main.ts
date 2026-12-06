@@ -22,7 +22,7 @@ import type {SkinModel} from './core/Skin';
 import { AssetManager, assetUrl } from './core/AssetManager';
 import { Player,lockPointer } from './core/Player';
 import { PlayerModel } from './core/PlayerModel';
-import { Presence, type EnvMessage } from './multiplayer/Presence';
+import { Presence, type EnvMessage, type PresencePayload } from './multiplayer/Presence';
 import { WorldGate, encodeGateMessage, decodeGateMessage, maxWorldTransfer, type WorldGateMessage } from './multiplayer/WorldGate';
 import { createRoom, joinRoom, parseRoomCode, HOST_UNREACHABLE } from './multiplayer/Room.ts';
 import {inviteLink,keyFromLink,openInvite} from './multiplayer/Invite';
@@ -538,7 +538,7 @@ async function init() {
       if(kind==='edit'){try{if(!mpEdit?.applyRemoteEdit(data as EditMessage))correctGuestEdit(data);}catch{channel.close();}return;}
       if(typeof (data as {id?:unknown}).id==='string'){
         // Each room accepts a single remote. Bind that channel to its first presence id.
-        const pose=data as {id:string;x:number;y:number;z:number;yaw:number;pitch:number;seq:number};
+        const pose=data as PresencePayload;
         if(!presence?.size||presence.remote(pose.id))presence?.applyRemote(pose);
       }
     });
@@ -729,7 +729,8 @@ async function init() {
     if(player&&world&&worldReady){
       if(advancing)player.update(dt);
       if(player.active)controls.update(dt);
-      presence?.broadcastLocal(player);
+      presence?.broadcastLocal(player,{crouching:player.sneaking&&!player.movement.flying,swingCount:model.swingCount});
+      presence?.update(dt);
       world.update(player.position,advancing?world.radius:1);
       if(player.position[1]<world.data.bounds.min[1]-20)spawn();
       if(world.error&&world.error!==lastWorldError){lastWorldError=world.error;report(world.error);}

@@ -5,7 +5,8 @@ import {Presence, type PresencePayload} from '../src/multiplayer/Presence.ts';
 interface FakeModel {
   root: {position: {set(x: number, y: number, z: number): void}; removeFromParent(): void};
   ticks: Array<[number, number, number, number]>;
-  updates: number;
+  frames: Array<{dt: number; crouching: boolean}>;
+  swings: number;
   detached: boolean;
   x: number; y: number; z: number;
 }
@@ -16,7 +17,8 @@ const makeFake = (): FakeModel => {
       removeFromParent() { model.detached = true; },
     },
     ticks: [],
-    updates: 0,
+    frames: [],
+    swings: 0,
     detached: false,
     x: 0, y: 0, z: 0,
   };
@@ -24,7 +26,8 @@ const makeFake = (): FakeModel => {
 };
 const tickOf = (model: FakeModel) => ({
   tick(yaw: number, pitch: number, dx: number, dz: number) { model.ticks.push([yaw, pitch, dx, dz]); },
-  update() { model.updates++; },
+  swing(restart?: boolean) { assert.equal(restart, true); model.swings++; },
+  update(dt: number, _yaw: number, _pitch: number, crouching: boolean) { model.frames.push({dt, crouching}); },
   root: model.root,
 });
 
@@ -86,12 +89,36 @@ assert.deepEqual([replica.x, replica.y, replica.z], [4, 64, 4], 'replica root fo
 assert(replica.ticks.length >= 2, 'replica tick driven per apply');
 assert.deepEqual(replica.ticks.at(-1)!.slice(0, 2), [0, 0], 'replica tick gets remote yaw/pitch');
 assert.equal(replica.ticks.at(-1)![2], 2, 'replica tick dx tracks movement (4-2)');
-assert(replica.updates >= 2, 'replica update driven per apply');
+assert(replica.frames.length >= 2, 'replica update driven per apply');
 
 // Local Movement/Collision untouched: broadcast only reads the local player.
 const frozen = Object.freeze({position: Object.freeze([0, 64, 0]) as unknown as [number, number, number], yaw: 0, pitch: 0});
 assert.equal(local.broadcastLocal(frozen), false, 'throttled call never mutates local player');
 assert.deepEqual([...frozen.position], [0, 64, 0]);
+
+const crouched = {crouching: true, swingCount: 2};
+assert.equal(local.broadcastLocal(player, crouched), true, 'Changed animation bypasses pose throttling');
+assert.equal(local.broadcastLocal(player, crouched), false, 'Unchanged animation remains throttled');
+const crouchPacket = JSON.parse(sent.at(-1)!) as PresencePayload;
+assert.deepEqual({crouching: crouchPacket.crouching, swingCount: crouchPacket.swingCount}, crouched);
+assert.equal(local.broadcastLocal(player, {crouching: false, swingCount: 2}), true, 'Standing up sends immediately');
+
+const pose = {...crouchPacket, id: 'animated'};
+assert(remote.applyRemote(pose));
+const animated = fakes.get(pose.id)!;
+assert.equal(animated.swings, 0, 'First pose never replays a previous swing');
+assert.deepEqual(animated.frames.at(-1), {dt: 0, crouching: true});
+assert(remote.applyRemote({...pose, seq: pose.seq + 1, swingCount: 3}));
+assert(remote.applyRemote({...pose, seq: pose.seq + 2, swingCount: 3}));
+assert.equal(remote.applyRemote({...pose, seq: pose.seq + 1, swingCount: 4}), false);
+assert.equal(animated.swings, 1, 'Repeated or stale snapshots cannot restart the swing');
+remote.update(.16);
+assert.deepEqual(animated.frames.at(-1), {dt: .16, crouching: true}, 'Frames between packets advance the animation');
+assert(remote.applyRemote({...pose, seq: pose.seq + 3, crouching: false, swingCount: 3}));
+assert.deepEqual(animated.frames.at(-1), {dt: 0, crouching: false});
+assert(remote.applyRemote({...pose, seq: pose.seq + 4, crouching: 1 as unknown as boolean, swingCount: 3.5}));
+assert.deepEqual(animated.frames.at(-1), {dt: 0, crouching: false}, 'Only boolean true sets crouching');
+assert.equal(animated.swings, 1, 'Invalid swing counters are ignored');
 
 // Leave: replica detached from the scene graph.
 assert.equal(remote.remove('a'), true);
@@ -99,4 +126,4 @@ assert.equal(replica.detached, true, 'replica root removed on leave');
 assert.equal(remote.remote('a'), undefined);
 assert.equal(remote.remove('a'), false, 'double remove is a no-op');
 
-console.log('Multiplayer presence passed: 10Hz {id,x,y,z,yaw,pitch,seq} payload, senderID+seq dedup, latest-seq-wins, PlayerModel replica display.');
+console.log('Multiplayer presence passed: pose throttling, sequenced snapshots, crouch, swing, and replica updates.');
