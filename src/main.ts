@@ -9,7 +9,7 @@ import {WorldStore,type SavedWorld,type LocalFile} from './viewer/WorldStore';
 import {ImportedWorld,type ImportResult} from './viewer/ImportWorld';
 import {ResourcePack} from './viewer/ResourcePack';
 import {ConsoleGamma} from './core/ConsoleGamma';
-import { Scene, PerspectiveCamera, Fog, Color, Vector3, Group, Mesh, NearestFilter, NearestMipmapLinearFilter, type MeshBasicMaterial } from 'three';
+import { Scene, PerspectiveCamera, Fog, Color, Vector3, Group, NearestFilter, NearestMipmapLinearFilter, type Texture } from 'three';
 import {TouchControls,touchDevice} from './ui/TouchControls';
 import {touchDefaults} from './core/TouchInput';
 import type {Vec3} from './minecraft/types';
@@ -17,12 +17,13 @@ import { createRenderer } from './core/Renderer';
 import {ViewModelRenderer} from './core/ViewModelRenderer';
 import {MobileHome} from './ui/MobileHome';
 import {seasonalLogo} from './ui/SeasonalLogo';
-import {SkinManager} from './viewer/SkinManager';
-import type {SkinModel} from './core/Skin';
+import {SkinManager,textureFromSkinPixels} from './viewer/SkinManager';
+import type {SkinModel,SkinPixels} from './core/Skin';
 import { AssetManager, assetUrl } from './core/AssetManager';
 import { Player,lockPointer } from './core/Player';
 import { PlayerModel } from './core/PlayerModel';
 import { Presence, type EnvMessage, type PresencePayload } from './multiplayer/Presence';
+import {encodeSkin,SkinReceiver} from './multiplayer/SkinSync';
 import { WorldGate, encodeGateMessage, decodeGateMessage, maxWorldTransfer, type WorldGateMessage } from './multiplayer/WorldGate';
 import { createRoom, joinRoom, parseRoomCode, HOST_UNREACHABLE } from './multiplayer/Room.ts';
 import {inviteLink,keyFromLink,openInvite} from './multiplayer/Invite';
@@ -75,7 +76,7 @@ async function init() {
   const fog=new Fog('#bbd0dd',35,96);scene.fog=fog;scene.background=new Color('#89b7ef');scene.add(camera);
   const assets=await AssetManager.load(),sky=new Sky(assets),model=await PlayerModel.create(assets),weather=await Weather.create(assets),audio=new AudioManager(assets.manifest.audio,{...assets.manifest.effects,...weather.data.sounds});
   const mobileHome=new MobileHome(assets,model,$('home-player'));
-  const skins=new SkinManager(assets,model,(texture,slim)=>mobileHome.setSkin(texture,slim));await skins.restore();
+  const skins=new SkinManager(assets,model,(texture,slim)=>{mobileHome.setSkin(texture,slim);sendPlayerSkin();});await skins.restore();
   const hud=await Hud.create(assets);let lastWorldError='',lastAudioError='';
   hud.setLanguage();
   startupProgress.value=2;
@@ -334,7 +335,23 @@ async function init() {
   let mpHostedId='',mpGuestWorldId='',mpAutomatic=false,mpListening=false,mpSnapshotReady=false,mpAnnounced=false,mpServing=false;
   let mpSession:AbortController|undefined,mpGuestEdits:EditStore|undefined;
   let mpPeer: RTCPeerConnection | null = null, mpEdit: EditSync | null = null, mpNonce = '';
+  let mpAvatar:PlayerModel|undefined,mpSkin:{texture:Texture;model:SkinModel}|undefined;
   let mpAcceptAnswer: ((answer: string) => Promise<RTCDataChannel>) | null = null;
+  function sendPlayerSkin(){
+    const channel=mpChannel;
+    if(channel?.readyState!=='open'||!presence?.size)return;
+    try{for(const packet of encodeSkin(skins.getPixels()))channel.send(packet);}catch{/* Connection teardown can interrupt a skin update. */}
+  }
+  const applyPeerSkin=(replica:PlayerModel)=>{
+    const texture=mpSkin?.texture??skins.defaultTexture;
+    replica.setSkin(texture.image.width,texture.image.height,assets.skinMaterial(texture),assets.skinMaterial(texture),mpSkin?.model==='slim');
+  };
+  const updatePeerSkin=(skin:SkinPixels|null)=>{
+    const previous=mpSkin;
+    mpSkin=skin?{texture:textureFromSkinPixels(skin),model:skin.model}:undefined;
+    if(mpAvatar)applyPeerSkin(mpAvatar);
+    previous?.texture.dispose();
+  };
   // Edit identity is separate from presence: the host id derives from the room
   // code (known to both sides), so guests can filter on it without a handshake.
   const mpHostId = (): string => `host:${mpNonce}`;
@@ -375,6 +392,7 @@ async function init() {
     mpRole = 'guest';
     mpWorldName = '';
     presence?.clear();
+    updatePeerSkin(null);
     if(mpGate){mpGate.cancel();mpGate = null;}
   };
   // Task 6: any transport drop returns every guest to the world list with a
@@ -503,6 +521,7 @@ async function init() {
   const attachMpChannel=(channel:RTCDataChannel|null,role:'host'|'guest'='guest',peer:RTCPeerConnection|null=null)=>{
     mpChannel=channel;mpRole=role;mpPeer=peer;mpActive=!!channel;
     if(!channel)return;
+    const skinReceiver=new SkinReceiver();
     if(role==='guest')mpGuestEdits=new EditStore('multiplayer',null);
     initMpEdit();
     const opened=()=>{
@@ -512,7 +531,7 @@ async function init() {
     };
     const closed=()=>{
       if(mpChannel!==channel)return;
-      if(role==='host'&&mpAutomatic){mpChannel=null;mpPeer=null;mpAnnounced=mpServing=false;mpEdit=null;presence?.clear();setText($('room-status'),'Waiting for connection...');syncMpEnter();}
+      if(role==='host'&&mpAutomatic){mpChannel=null;mpPeer=null;mpAnnounced=mpServing=false;mpEdit=null;presence?.clear();updatePeerSkin(null);setText($('room-status'),'Waiting for connection...');syncMpEnter();}
       else leaveMultiplayer(entered&&worldReady?'Host left the session':'Connection to the host was lost');
     };
     channel.addEventListener('open',opened);
@@ -536,10 +555,15 @@ async function init() {
       if(role==='guest'&&kind==='snapshot-ready'&&mpGate){mpSnapshotReady=true;if(mpGate.canPlay)setText($('room-status'),'World ready');syncMpEnter();return;}
       if(kind==='env'){if(role==='guest'){const env=presence?.applyHostEnv(data as EnvMessage);if(env){sky.time=env.time;if(weather.mode!==env.weather)weather.setMode(env.weather);}}return;}
       if(kind==='edit'){try{if(!mpEdit?.applyRemoteEdit(data as EditMessage))correctGuestEdit(data);}catch{channel.close();}return;}
-      if(worldReady&&typeof (data as {id?:unknown}).id==='string'){
+      if(kind==='skin'){
+        const skin=skinReceiver.receive(data);
+        if(skin!==undefined)updatePeerSkin(skin);
+        return;
+      }
+      if(worldReady&&presence&&typeof (data as {id?:unknown}).id==='string'){
         // Each room accepts a single remote. Bind that channel to its first presence id.
-        const pose=data as PresencePayload;
-        if(!presence?.size||presence.remote(pose.id))presence?.applyRemote(pose);
+        const pose=data as PresencePayload,first=!presence.size;
+        if((first||presence.remote(pose.id))&&presence.applyRemote(pose)&&first)sendPlayerSkin();
       }
     });
     if(channel.readyState==='open')opened();
@@ -639,13 +663,13 @@ async function init() {
       },{canControl:()=>ui==='playing',simulateInMenu});player.viewModel.add(held.root);viewRenderer.attach(player.viewModel);}player.collision=current.collision;player.movement.collision=current.collision;
       if(!presence)presence=new Presence(crypto.randomUUID(),text=>{if(mpChannel?.readyState==='open')try{mpChannel.send(text);}catch{/* drop presence on a closing channel */}},{
         createModel:()=>{
-          const texture=((model.head.children[0] as Mesh).material as MeshBasicMaterial).map!;
-          const replica=PlayerModel.fromSkin(texture.image.width,texture.image.height,assets.skinMaterial(texture),assets.skinMaterial(texture));
+          const replica=new PlayerModel();
+          applyPeerSkin(replica);mpAvatar=replica;
           const replicaHeld=held.createReplica();
           remoteRoot.add(replica.root);
           return Object.assign(replica,{
             setHeldItem:(id:string|null)=>replicaHeld.showThirdPerson(replica,hud.item(id),hud.worldTheme),
-            dispose:()=>replicaHeld.dispose(),
+            dispose:()=>{mpAvatar=undefined;replicaHeld.dispose();replica.disposeSkin();},
           });
         },
       });

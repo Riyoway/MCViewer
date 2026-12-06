@@ -1,4 +1,5 @@
 export type SkinModel='classic'|'slim';
+export interface SkinPixels {width:number;height:number;model:SkinModel;pixels:Uint8ClampedArray}
 export function skinDimensions(width:number,height:number){return width===64&&(height===32||height===64)||width===128&&height===128;}
 export function validateSkinPng(bytes:Uint8Array){
   const signature=[137,80,78,71,13,10,26,10];

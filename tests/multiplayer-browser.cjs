@@ -1,11 +1,35 @@
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
+const sharp=require('sharp');
 
 const base=process.env.MULTIPLAYER_TEST_URL||'http://127.0.0.1:5180/';
 const debugUrl=(link=base)=>{const url=new URL(link);url.searchParams.set('debug','');return url.href;};
 
 async function ready(page,url){
   await page.goto(url);await page.waitForFunction(()=>window.mcViewer,null,{timeout:90_000});
+}
+
+async function importSkin(page,{width,height,red,slim}){
+  const png=await sharp({create:{width,height,channels:4,background:{r:red,g:92,b:127,alpha:1}}}).png().toBuffer();
+  await page.evaluate(async({png,slim})=>{
+    const bytes=Uint8Array.from(atob(png),character=>character.charCodeAt(0));
+    await window.mcViewer.skins.import(new Blob([bytes],{type:'image/png'}),'Multiplayer fixture',slim?'slim':'classic',false);
+  },{png:png.toString('base64'),slim});
+}
+
+async function expectSkins(page,local,remote){
+  await page.waitForFunction(({local,remote})=>{
+    const {player,presence,skins}=window.mcViewer;
+    const matches=(model,appearance)=>{
+      const texture=model.head.children.find(child=>child.isMesh).material.map;
+      if(!appearance)return texture===skins.defaultTexture&&!model.slim;
+      const canvas=texture.image;
+      return canvas instanceof HTMLCanvasElement&&canvas.width===appearance.width&&canvas.height===appearance.height
+        &&canvas.getContext('2d').getImageData(8,8,1,1).data[0]===appearance.red&&model.slim===appearance.slim;
+    };
+    const peer=presence.remotes.values().next().value?.model;
+    return !!peer&&matches(player.model,local)&&matches(peer,remote);
+  },{local,remote},{timeout:10_000});
 }
 
 async function setHeldItemSlots(page){
@@ -105,6 +129,8 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
   try{
     const host=await browser.newPage({viewport:{width:960,height:540},hasTouch:true});
     const guest=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+    const hostSkin={width:128,height:128,red:204,slim:true};
+    const guestSkin={width:64,height:32,red:36,slim:false};
     const errors=[];
     const testRetry=process.env.MULTIPLAYER_TEST_SIGNAL_RETRY==='1';
     let guestSockets=0,hostSockets=0,closeHostSignal;
@@ -129,6 +155,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
       });
     }
     await ready(host,debugUrl());
+    await importSkin(host,hostSkin);
     await host.locator('#home-multiplayer').click();
     const worldButton=host.locator('#mp-world');
     await worldButton.click();
@@ -168,6 +195,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     });
     await guest.addInitScript(({sample,edit})=>localStorage.setItem(`world-edits:${sample}`,JSON.stringify({version:1,cells:{[edit.position.join(',')]:null}})),{sample,edit});
     await ready(guest,debugUrl(invite));
+    await importSkin(guest,guestSkin);
     await guest.locator('#multiplayer-menu').waitFor();
     await guest.locator('#mp-world').tap();
     const other=guest.locator('#mp-world-list .world-entry').nth(1);
@@ -180,9 +208,18 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     await guest.waitForFunction(({position,id})=>window.mcViewer.world?.voxels.get(...position)===id,edit,{timeout:90_000});
     await host.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
     await guest.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
+    await expectSkins(host,hostSkin,guestSkin);
+    await expectSkins(guest,guestSkin,hostSkin);
     await expectHeldItem(host,guest,'oak_planks',true);
     await setHeldItemSlots(guest);
     await expectHeldItem(guest,host,'oak_planks',true);
+    await guest.evaluate(()=>window.mcViewer.skins.reset());
+    await expectSkins(host,hostSkin,null);
+    await expectSkins(guest,null,hostSkin);
+    await expectHeldItem(guest,host,'oak_planks',true);
+    await host.evaluate(()=>window.mcViewer.skins.setModel('classic'));
+    await expectSkins(guest,null,{...hostSkin,slim:false});
+    console.log('Host and guest keep their own skins, see the other player’s custom skin and arm model, and sync a live reset and arm model change.');
     for(const [sender,receiver] of [[host,guest],[guest,host]]){
       await sender.locator('.hotbar-item').nth(1).tap();
       await expectHeldItem(sender,receiver,'diamond_sword');

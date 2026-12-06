@@ -36,10 +36,13 @@ export class PlayerModel {
   static fromSkin(width:number,height:number,material:MeshBasicMaterial,overlay:MeshBasicMaterial,slim=false) {
     const model=new PlayerModel();model.setSkin(width,height,material,overlay,slim);return model;
   }
-  setSkin(width:number,height:number,material:MeshBasicMaterial,overlay:MeshBasicMaterial,slim=false) {
+  disposeSkin(...keep:MeshBasicMaterial[]){
     for(const mesh of this.skinMeshes){mesh.removeFromParent();mesh.geometry.dispose();}
-    for(const old of new Set(this.materials))if(old!==material&&old!==overlay)old.dispose();
-    this.skinMeshes=[];this.materials=[material,overlay];this.hand.clear();
+    for(const old of new Set(this.materials))if(!keep.includes(old))old.dispose();
+    this.skinMeshes=[];this.materials=[];this.hand.clear();
+  }
+  setSkin(width:number,height:number,material:MeshBasicMaterial,overlay:MeshBasicMaterial,slim=false) {
+    this.disposeSkin(material,overlay);this.materials=[material,overlay];
     // HD skins use the same 64-unit skin net; only texel density changes.
     height=height/(width/64);width=64;slim=slim&&height>=64;this.slim=slim;
     overlay.alphaTest=.1;overlay.transparent=true;overlay.side=DoubleSide;

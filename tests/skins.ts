@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {Mesh,Group,MeshBasicMaterial,BoxGeometry} from 'three';
 import {normalizeSkinPixels,skinDimensions,validateSkinPng} from '../src/core/Skin';
 import {PlayerModel,skinBox} from '../src/core/PlayerModel';
+import {encodeSkin,SkinReceiver} from '../src/multiplayer/SkinSync';
 for(const [w,h] of [[64,32],[64,64],[128,128]])assert(skinDimensions(w,h));
 for(const [w,h] of [[64,128],[128,64],[32,32],[256,256]])assert(!skinDimensions(w,h));
 assert.throws(()=>validateSkinPng(new TextEncoder().encode('<html>not a skin</html>')),/PNG/);
@@ -27,4 +28,15 @@ for(let i=0;i<4;i++)classic.setSkin(64,64,new MeshBasicMaterial(),new MeshBasicM
 assert.equal(classic.root,root);assert.equal(classic.hand,hand);assert.equal(classic.rightArm,right);assert.equal(item.parent,right,'Switching skins preserves held-item attachment');
 assert.equal(classic.head.children.length,2);assert.equal(classic.rightArm.children.length,3,'Switching does not accumulate skin meshes');
 assert.equal(((classic.head.children[1] as Mesh).material as MeshBasicMaterial).transparent,true,'The outer layer blends its alpha');
+for(const [width,height] of [[64,32],[64,64],[128,128]]){
+ const skin={width,height,model:height===32?'classic' as const:'slim' as const,pixels:Uint8ClampedArray.from({length:width*height*4},(_,i)=>i%251)};
+ const receiver=new SkinReceiver(),packets=encodeSkin(skin).map(packet=>JSON.parse(packet));
+ if(packets.length>1)assert.equal(receiver.receive(packets[1]),undefined,'A transfer must start at offset zero');
+ for(const packet of packets.slice(0,-1))assert.equal(receiver.receive(packet),undefined,'Partial skins are never applied');
+ assert.deepEqual(receiver.receive(packets.at(-1)),skin,'Skin pixels, size and arm model survive the transfer');
+ assert.equal(receiver.receive({...packets[0],width:4096}),undefined,'Reject oversized textures');
+ assert.equal(receiver.receive({...packets[0],data:'?'.repeat(packets[0].data.length)}),undefined,'Reject invalid base64');
+ assert.equal(receiver.receive(JSON.parse(encodeSkin(null)[0])),null,'Default appearance clears the transferred skin');
+ if(packets.length>1)assert.equal(receiver.receive(packets[1]),undefined,'Reset drops any buffered pixels');
+}
 console.log('Skin checks passed: PNG dimensions, base/overlay alpha, legacy hat, folded UV seams, Classic/Slim, HD net and stable player/hand references.');
