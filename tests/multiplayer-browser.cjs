@@ -8,6 +8,30 @@ async function ready(page,url){
   await page.goto(url);await page.waitForFunction(()=>window.mcViewer,null,{timeout:90_000});
 }
 
+async function setHeldItemSlots(page){
+  await page.evaluate(()=>{
+    const {hud}=window.mcViewer;
+    if(hud.item('oak_planks')?.block===undefined||hud.item('diamond_sword')?.icon===undefined)throw new Error('Missing held-item fixtures');
+    hud.inventory.assign('oak_planks',0);
+    hud.inventory.assign('diamond_sword',1);
+    hud.inventory.assign(null,2);
+    hud.select(0);
+  });
+}
+
+async function expectHeldItem(sender,receiver,item,block=false){
+  const senderId=await sender.evaluate(()=>window.mcViewer.presence.localId);
+  await receiver.waitForFunction(({senderId,item,block})=>{
+    const entry=window.mcViewer.presence.remotes.get(senderId);
+    if(!entry||entry.heldItem!==item)return false;
+    const holder=entry.model.rightArm.children.find(child=>child.isGroup);
+    if(item===null)return !entry.model.holding&&holder?.children.length===0;
+    const mesh=holder?.children[0];
+    return holder?.visible&&holder.children.length===1&&entry.model.holding&&mesh.material.depthTest
+      &&!!mesh.geometry.getAttribute('tileInfo')===block;
+  },{senderId,item,block},{timeout:10_000});
+}
+
 async function checkRemoteAnimations(actor,observer){
   const id=await actor.evaluate(()=>window.mcViewer.presence.localId);
   const sneak=actor.locator('.touch-sneak');
@@ -129,6 +153,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     assert.match(new URL(invite).hash,/^#join=[a-f0-9]{32}$/);
     await host.locator('#room-play').click();
     await host.waitForFunction(()=>document.body.classList.contains('playing'),null,{timeout:90_000});
+    await setHeldItemSlots(host);
     const edit=await host.evaluate(()=>{
       const {world,player,assets}=window.mcViewer;
       const [x,y,z]=world.data.spawn.map(Math.floor);
@@ -155,6 +180,16 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     await guest.waitForFunction(({position,id})=>window.mcViewer.world?.voxels.get(...position)===id,edit,{timeout:90_000});
     await host.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
     await guest.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
+    await expectHeldItem(host,guest,'oak_planks',true);
+    await setHeldItemSlots(guest);
+    await expectHeldItem(guest,host,'oak_planks',true);
+    for(const [sender,receiver] of [[host,guest],[guest,host]]){
+      await sender.locator('.hotbar-item').nth(1).tap();
+      await expectHeldItem(sender,receiver,'diamond_sword');
+      await sender.locator('.hotbar-item').nth(2).tap();
+      await expectHeldItem(sender,receiver,null);
+    }
+    console.log('Both players see blocks and tools in the other player’s right hand, including an existing item on join and an empty slot on switch.');
     await checkRemoteAnimations(host,guest);
     await checkRemoteAnimations(guest,host);
     console.log('Both players see the other crouch, stand up, and play a complete arm swing.');

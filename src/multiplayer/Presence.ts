@@ -10,6 +10,7 @@ export interface PresencePayload {
   seq: number;
   crouching?: boolean;
   swingCount?: number;
+  heldItem?: string | null;
   teleport?: boolean;
 }
 
@@ -26,6 +27,8 @@ export interface RemoteModel {
   resetPose(yaw: number, pitch: number): void;
   tick(yaw: number, pitch: number, dx: number, dz: number): void;
   update(dt: number, yaw: number, pitch: number, crouching: boolean, flying?: boolean, partialTick?: number): void;
+  setHeldItem?(id: string | null): void;
+  dispose?(): void;
 }
 
 export interface RemotePeer {
@@ -59,6 +62,7 @@ type PoseSample = Pick<RemotePeer, 'x' | 'y' | 'z' | 'yaw' | 'pitch'> & {receive
 interface RemoteEntry extends RemotePeer {
   crouching: boolean;
   swingCount: number;
+  heldItem: string | null;
   samples: PoseSample[];
   walk: {x: number; z: number; elapsed: number};
   model?: RemoteModel;
@@ -85,6 +89,7 @@ export class Presence {
   private lastSend = -Infinity;
   private lastCrouch = false;
   private lastSwing = 0;
+  private lastHeldItem: string | null = null;
   private teleportPending = false;
   private envSeq = 0;
   private lastEnvSend = -Infinity;
@@ -112,18 +117,19 @@ export class Presence {
     this.teleportPending = true;
   }
 
-  /** Send a snapshot every 100ms, and immediately for an animation change or teleport. */
-  broadcastLocal(player: LocalPose, animation?: {crouching: boolean; swingCount: number}): boolean {
+  /** Send a snapshot every 100ms, and immediately for a visible state change or teleport. */
+  broadcastLocal(player: LocalPose, state?: {crouching: boolean; swingCount: number; heldItem?: string | null}): boolean {
     const [x, y, z] = player.position;
     if(!finite(x) || !finite(y) || !finite(z) || !finite(player.yaw) || !finite(player.pitch)) return false;
     const now = (this.opts?.now ?? clock)();
-    const crouching = animation?.crouching ?? false, swingCount = animation?.swingCount ?? 0;
-    if(!this.teleportPending && now - this.lastSend < TICK_MS && crouching === this.lastCrouch && swingCount === this.lastSwing) return false;
+    const crouching = state?.crouching ?? false, swingCount = state?.swingCount ?? 0, heldItem = state?.heldItem ?? null;
+    if(!this.teleportPending && now - this.lastSend < TICK_MS && crouching === this.lastCrouch && swingCount === this.lastSwing && heldItem === this.lastHeldItem) return false;
     this.lastSend = now;
     this.lastCrouch = crouching;
     this.lastSwing = swingCount;
+    this.lastHeldItem = heldItem;
     this.seq++;
-    const payload: PresencePayload = {id: this.localId, x, y, z, yaw: player.yaw, pitch: player.pitch, seq: this.seq, ...animation};
+    const payload: PresencePayload = {id: this.localId, x, y, z, yaw: player.yaw, pitch: player.pitch, seq: this.seq, ...state};
     if(this.teleportPending) payload.teleport = true;
     this.teleportPending = false;
     this.send(JSON.stringify(payload));
@@ -142,7 +148,7 @@ export class Presence {
     return this.store(payload);
   }
 
-  private store({id, x, y, z, yaw, pitch, seq, crouching, swingCount, teleport}: PresencePayload): boolean {
+  private store({id, x, y, z, yaw, pitch, seq, crouching, swingCount, heldItem, teleport}: PresencePayload): boolean {
     if(typeof id !== 'string' || id === this.localId || !finite(seq)) return false;
     if(!finite(x) || !finite(y) || !finite(z) || !finite(yaw) || !finite(pitch)) return false;
     const known = this.remotes.get(id);
@@ -151,6 +157,7 @@ export class Presence {
     const previousSwing = known?.swingCount ?? 0;
     const swing = finite(swingCount) && Number.isSafeInteger(swingCount) && swingCount > previousSwing ? swingCount : previousSwing;
     const crouch = crouching === true;
+    const item = typeof heldItem === 'string' && heldItem.length <= 128 ? heldItem : null;
     const receivedAt = (this.opts?.now ?? clock)();
     const samples = known?.samples ?? [];
     const last = samples.at(-1);
@@ -163,6 +170,7 @@ export class Presence {
     while(samples.length > MAX_SAMPLES) samples.shift();
     const walk = known?.walk ?? {x, z, elapsed: 0};
     if(model) {
+      if(item !== (known?.heldItem ?? null)) model.setHeldItem?.(item);
       if(snap) {
         Object.assign(walk, {x, z, elapsed: 0});
         model.root.position.set(x, y, z);
@@ -172,7 +180,7 @@ export class Presence {
       if(known && swing > previousSwing) model.swing(true);
       if(snap) model.update(0, yaw, pitch, crouch);
     }
-    this.remotes.set(id, {id, seq, x, y, z, yaw, pitch, crouching: crouch, swingCount: swing, samples, walk, model});
+    this.remotes.set(id, {id, seq, x, y, z, yaw, pitch, crouching: crouch, swingCount: swing, heldItem: item, samples, walk, model});
     return true;
   }
 
@@ -212,6 +220,7 @@ export class Presence {
     this.remotes.delete(id);
     try {
       entry.model?.root.removeFromParent();
+      entry.model?.dispose?.();
     } catch {/* replica already detached */}
     return true;
   }

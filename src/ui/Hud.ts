@@ -93,7 +93,7 @@ export class Hud {
   }
   private get maxRow(){return Math.max(0,Math.ceil(this.catalog.length/9)-5);}
   private scroll(row:number){this.row=Math.max(0,Math.min(this.maxRow,row));this.drawCatalog();this.hovered=null;this.tooltip.hidden=true;}
-  private item(id:string|null){return id?this.theme?.items.find(item=>item.id===id):undefined;}
+  item(id:string|null){return id?this.theme?.items.find(item=>item.id===id):undefined;}
   private save(){try{localStorage.setItem(`hotbar:${this.world}`,JSON.stringify(this.inventory.hotbar));}catch{/* private mode */}}
   private resize(){const scale=Math.max(1,Math.min(4,Math.floor(innerWidth/320),Math.floor(innerHeight/240)));document.documentElement.style.setProperty('--gui-scale',String(scale));document.documentElement.style.setProperty('--inventory-scale',String(Math.min(3,(innerWidth-32)/195,(innerHeight-96)/136)));document.documentElement.style.setProperty('--touch-bar-scale',String(Math.min(2.5,(innerWidth-32)/204)));}
   private drawHotbar(){this.selection.style.left=`${this.inventory.selected*20-1}px`;for(let i=0;i<9;i++){const item=this.item(this.inventory.hotbar[i]);this.icon(this.bar[i],item);this.icon(this.slots[i],item);}this.drawCursor();}

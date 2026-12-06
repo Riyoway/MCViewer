@@ -7,6 +7,8 @@ interface FakeModel {
   ticks: Array<[number, number, number, number]>;
   frames: Array<{dt: number; crouching: boolean}>;
   swings: number;
+  items: Array<string | null>;
+  disposed: boolean;
   detached: boolean;
   x: number; y: number; z: number;
 }
@@ -19,6 +21,8 @@ const makeFake = (): FakeModel => {
     ticks: [],
     frames: [],
     swings: 0,
+    items: [],
+    disposed: false,
     detached: false,
     x: 0, y: 0, z: 0,
   };
@@ -28,6 +32,8 @@ const tickOf = (model: FakeModel) => ({
   resetPose() {},
   tick(yaw: number, pitch: number, dx: number, dz: number) { model.ticks.push([yaw, pitch, dx, dz]); },
   swing(restart?: boolean) { assert.equal(restart, true); model.swings++; },
+  setHeldItem(item: string | null) { model.items.push(item); },
+  dispose() { model.disposed = true; },
   update(dt: number, _yaw: number, _pitch: number, crouching: boolean) { model.frames.push({dt, crouching}); },
   root: model.root,
 });
@@ -124,6 +130,24 @@ assert(remote.applyRemote({...pose, seq: pose.seq + 4, crouching: 1 as unknown a
 remote.update(.02);
 assert.deepEqual(animated.frames.at(-1), {dt: .02, crouching: false}, 'Only boolean true sets crouching');
 assert.equal(animated.swings, 1, 'Invalid swing counters are ignored');
+
+const holding = {...crouched, heldItem: 'oak_planks'};
+assert(local.broadcastLocal(player, holding), 'Selecting an item bypasses pose throttling');
+assert.equal(local.broadcastLocal(player, holding), false, 'An unchanged item is throttled');
+const heldPose = {...JSON.parse(sent.at(-1)!) as PresencePayload, id: 'builder'};
+assert(remote.applyRemote(heldPose));
+const builder = fakes.get(heldPose.id)!;
+assert.deepEqual(builder.items, ['oak_planks'], 'A late joiner sees the item already in hand');
+assert(remote.applyRemote({...heldPose, seq: heldPose.seq + 1}));
+assert.deepEqual(builder.items, ['oak_planks'], 'Unchanged snapshots do not rebuild the item');
+assert(local.broadcastLocal(player, {...holding, heldItem: null}), 'An empty hand is sent immediately');
+assert.equal(JSON.parse(sent.at(-1)!).heldItem, null);
+assert(remote.applyRemote({...heldPose, seq: heldPose.seq + 2, heldItem: null}));
+assert.equal(remote.applyRemote({...heldPose, seq: heldPose.seq + 1}), false, 'Stale poses cannot restore the old item');
+assert(remote.applyRemote({...heldPose, seq: heldPose.seq + 3, heldItem: 'a'.repeat(129)}));
+assert.deepEqual(builder.items, ['oak_planks', null]);
+assert(remote.remove(heldPose.id));
+assert(builder.disposed, 'Leaving disposes the remote render resources');
 
 // Movement continues between packets received at uneven intervals.
 const moving = makeFake();

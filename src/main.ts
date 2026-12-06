@@ -536,7 +536,7 @@ async function init() {
       if(role==='guest'&&kind==='snapshot-ready'&&mpGate){mpSnapshotReady=true;if(mpGate.canPlay)setText($('room-status'),'World ready');syncMpEnter();return;}
       if(kind==='env'){if(role==='guest'){const env=presence?.applyHostEnv(data as EnvMessage);if(env){sky.time=env.time;if(weather.mode!==env.weather)weather.setMode(env.weather);}}return;}
       if(kind==='edit'){try{if(!mpEdit?.applyRemoteEdit(data as EditMessage))correctGuestEdit(data);}catch{channel.close();}return;}
-      if(typeof (data as {id?:unknown}).id==='string'){
+      if(worldReady&&typeof (data as {id?:unknown}).id==='string'){
         // Each room accepts a single remote. Bind that channel to its first presence id.
         const pose=data as PresencePayload;
         if(!presence?.size||presence.remote(pose.id))presence?.applyRemote(pose);
@@ -637,8 +637,18 @@ async function init() {
         if(!worldReady)return;document.body.classList.toggle('playing',locked);$('hud').hidden=!locked;$('menus').inert=locked;
         if(locked){entered=true;hud.hide();}else {if(entered&&ui!=='map-menu'&&ui!=='inventory')menu('pause-menu');if(entered&&ui!=='inventory')$('resume').focus();}
       },{canControl:()=>ui==='playing',simulateInMenu});player.viewModel.add(held.root);viewRenderer.attach(player.viewModel);}player.collision=current.collision;player.movement.collision=current.collision;
-      // Remote follow: one PlayerModel replica per peer, posed only (local Movement/Collision untouched).
-      if(!presence)presence=new Presence(crypto.randomUUID(),text=>{if(mpChannel?.readyState==='open')try{mpChannel.send(text);}catch{/* drop presence on a closing channel */}},{createModel:()=>{const texture=((model.head.children[0] as Mesh).material as MeshBasicMaterial).map!;const replica=PlayerModel.fromSkin(texture.image.width,texture.image.height,assets.skinMaterial(texture),assets.skinMaterial(texture));remoteRoot.add(replica.root);return replica;}});
+      if(!presence)presence=new Presence(crypto.randomUUID(),text=>{if(mpChannel?.readyState==='open')try{mpChannel.send(text);}catch{/* drop presence on a closing channel */}},{
+        createModel:()=>{
+          const texture=((model.head.children[0] as Mesh).material as MeshBasicMaterial).map!;
+          const replica=PlayerModel.fromSkin(texture.image.width,texture.image.height,assets.skinMaterial(texture),assets.skinMaterial(texture));
+          const replicaHeld=held.createReplica();
+          remoteRoot.add(replica.root);
+          return Object.assign(replica,{
+            setHeldItem:(id:string|null)=>replicaHeld.showThirdPerson(replica,hud.item(id),hud.worldTheme),
+            dispose:()=>replicaHeld.dispose(),
+          });
+        },
+      });
       worldReady=true;spawn();audio.select(samples[name]?name:'tutorial');applySettings();enter.disabled=false;setLiteral(loading,'');announceWorld();
       if(imported?.warnings.length)console.info('World import:',imported.warnings);
       return current;
@@ -726,16 +736,17 @@ async function init() {
     const dt=Math.min((time-last)/1000,.1);last=time;if(document.hidden)return;
     elapsed+=dt;assets.time.value=elapsed;touch?.update();
     const advancing=!!player?.active||simulateInMenu();
+    const selectedItem=player&&world?hud.selectedItem:undefined;
     if(player&&world&&worldReady){
       if(advancing)player.update(dt);
       if(player.active)controls.update(dt);
-      presence?.broadcastLocal(player,{crouching:player.sneaking&&!player.movement.flying,swingCount:model.swingCount});
+      presence?.broadcastLocal(player,{crouching:player.sneaking&&!player.movement.flying,swingCount:model.swingCount,heldItem:selectedItem?.id??null});
       presence?.update(dt);
       world.update(player.position,advancing?world.radius:1);
       if(player.position[1]<world.data.bounds.min[1]-20)spawn();
       if(world.error&&world.error!==lastWorldError){lastWorldError=world.error;report(world.error);}
     }
-    if(player&&world){held.select(hud.selectedItem,hud.worldTheme);held.update(dt,model,player.active&&player.perspective===0);outline.update(worldReady&&player.active&&(player.locked||touchAim||config.touchMode==='joystick-crosshair')?world.target(targetRay().eye,targetRay().look):null,assets.manifest.blocks,player.active);debris.update(dt,camera,world,advancing);}
+    if(player&&world){held.select(selectedItem,hud.worldTheme);held.update(dt,model,player.active&&player.perspective===0);outline.update(worldReady&&player.active&&(player.locked||touchAim||config.touchMode==='joystick-crosshair')?world.target(targetRay().eye,targetRay().look):null,assets.manifest.blocks,player.active);debris.update(dt,camera,world,advancing);}
     if(player&&world&&worldReady){
       const p=player.position,m=player.movement,distance=stepPosition?Math.hypot(p[0]-stepPosition[0],p[2]-stepPosition[2]):0;
       if(distance>2)stepDistance=0;else stepDistance+=distance;
