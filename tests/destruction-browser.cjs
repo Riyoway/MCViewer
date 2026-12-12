@@ -37,7 +37,9 @@ async function exercise(browser,touch){
   };
   await page.addInitScript(()=>{
     localStorage.setItem('viewer-language','ja');
-    localStorage.setItem('world-settings',JSON.stringify({volume:0,effects:30,view:3,cycle:false}));
+    if(!localStorage.getItem('world-settings')){
+      localStorage.setItem('world-settings',JSON.stringify({volume:0,effects:30,view:3,cycle:false}));
+    }
   });
   await page.goto(process.env.DESTRUCTION_TEST_URL||'http://127.0.0.1:5180/?debug');
   await page.waitForFunction(()=>window.mcViewer,null,{timeout:90000});
@@ -57,6 +59,15 @@ async function exercise(browser,touch){
   assert.equal(await page.inputValue('#blast-radius'),'3');
   await page.locator('#blast-radius').press('End');
   assert.equal(await page.inputValue('#blast-radius'),'6');
+  assert.equal(await page.inputValue('#terrainScorch'),'100');
+  assert.equal(await page.inputValue('#debrisScorch'),'100');
+  if(!touch){
+    await page.setViewportSize({width:960,height:480});
+    const slider=await page.locator('#terrain-scorch-option').boundingBox();
+    const done=await page.locator('#settings-back').boundingBox();
+    assert(slider.y+slider.height<done.y,'the scorch sliders fit above Done on a short display');
+    await page.setViewportSize({width:960,height:540});
+  }
   await capture('settings');
   await activate('#settings-back');await activate('#resume');await ready();
   await page.evaluate(()=>{
@@ -103,6 +114,59 @@ async function exercise(browser,touch){
   assert(clips.every(([channels,duration])=>channels===2&&duration>1)&&clips[1][1]>3);
   await capture('after');
   await pause();
+  await activate('#pause-settings');
+  if(!touch){
+    // Render the same settled crater under each setting. Comparing on the
+    // same frame rules out lighting and camera movement between samples.
+    const changes=await page.evaluate(()=>{
+      const {world,fragments,assets,renderer,scene,camera}=mcViewer;
+      const set=(id,value)=>{
+        const field=document.getElementById(id);
+        field.value=String(value);
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      };
+      const frame=()=>{
+        renderer.render(scene,camera);
+        return renderer.domElement.toDataURL();
+      };
+      fragments.root.visible=false;
+      try{
+        const terrainFull=frame();
+        set('debrisScorch',0);
+        const terrainIndependent=frame()===terrainFull;
+        set('terrainScorch',50);
+        const terrainHalf=frame();
+        set('terrainScorch',0);
+        const terrainClean=frame();
+        assets.surface.set([]);
+        const noMarks=frame();
+        fragments.root.visible=true;
+        const debrisClean=frame();
+        set('debrisScorch',50);
+        const debrisHalf=frame();
+        set('debrisScorch',100);
+        const debrisFull=frame();
+        return {
+          terrainIndependent,
+          terrainBlend:new Set([terrainFull,terrainHalf,terrainClean]).size===3,
+          terrainClean:terrainClean===noMarks,
+          debrisBlend:new Set([debrisFull,debrisHalf,debrisClean]).size===3,
+        };
+      }finally{
+        assets.surface.set(world.edits.scorches);
+        fragments.root.visible=true;
+        set('terrainScorch',100);
+        set('debrisScorch',100);
+      }
+    });
+    assert.deepEqual(changes,{terrainIndependent:true,terrainBlend:true,terrainClean:true,debrisBlend:true});
+  }
+  await page.locator('#terrainScorch').press('Home');
+  await page.locator('#debrisScorch').press('Home');
+  await page.locator('#debrisScorch').press('ArrowRight');
+  assert.equal(await page.locator('#terrainScorch').getAttribute('aria-valuetext'),'0%');
+  assert.equal(await page.locator('#debrisScorch').getAttribute('aria-valuetext'),'1%');
+  await activate('#settings-back');
   // Simulate a pre-fix save with a piece suspended five blocks above the
   // crater. The player should not have to reset the rest of the world.
   await page.evaluate(()=>{
@@ -111,13 +175,21 @@ async function exercise(browser,touch){
     pieces[0].center.set(8.25,15,8.25);
     store.deposit(pieces);
   });
-  await activate('#change-map');await activate('#home-worlds');
+  await activate('#change-map');
+  await page.locator('#home-worlds').waitFor({state:'visible'});
+  await page.reload();
+  await page.waitForFunction(()=>window.mcViewer,null,{timeout:90000});
+  await activate('#home-worlds');
   const thumbnail=page.locator('#maps [role=option] img');
   assert.match(await thumbnail.getAttribute('src'),/^blob:/,'The imported world shows its saved thumbnail');
   assert.equal(await thumbnail.evaluate(async image=>{await image.decode();return image.naturalWidth;}),128);
   await activate('#maps [role=option]');
   assert(await page.isChecked('#destruction-mode'));
   await activate('#enter');await ready();
+  await pause();await activate('#pause-settings');
+  assert.equal(await page.inputValue('#terrainScorch'),'0');
+  assert.equal(await page.inputValue('#debrisScorch'),'1');
+  await activate('#settings-back');await activate('#resume');await ready();
   assert.deepEqual(await page.evaluate(()=>[mcViewer.destruction.radius,mcViewer.world.edits.cells.size,mcViewer.world.edits.scorches.length]),[6,result.cells,1]);
   await page.waitForFunction(()=>mcViewer.fragments.stats.drawn>0&&!mcViewer.fragments.stats.active);
   assert.equal(await page.evaluate(()=>mcViewer.fragments.stats.settled),result.near.settled,'reload restores the rubble');
@@ -139,6 +211,8 @@ async function exercise(browser,touch){
   assert.equal(await page.evaluate(()=>!!mcViewer.destruction||!!mcViewer.hud.item('rocket_launcher')),false);
   await pause();await activate('#pause-settings');
   assert.equal(await page.isVisible('#blast-radius-option'),false);
+  assert.equal(await page.isVisible('#terrainScorch'),false);
+  assert.equal(await page.isVisible('#debrisScorch'),false);
   assert.deepEqual(errors,[]);
   await page.close();
   console.log(name,'import, inventory, radius, impact, restore, reset and opt-out passed.',result);

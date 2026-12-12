@@ -63,7 +63,7 @@ const panoramaShade=document.createElement('div');panoramaShade.id='panorama-sha
 const canvas=$<HTMLCanvasElement>('world'),enter=$<HTMLButtonElement>('enter'),loading=$('loading');
 const startupProgress=$<HTMLProgressElement>('startup-progress');
 // The old bob option defaulted on; the revised option starts off without resetting other settings.
-const defaults={gamma:50,legacy:true,view:touchDevice()?3:6,fov:70,resolution:720,mipmap:true,viewBobbing:false,clouds:true,sensitivity:100,volume:50,effects:70,cycle:true,minutes:20,weather:'clear' as WeatherMode,weatherIntensity:100,weatherCycle:false,weatherMinutes:10,...touchDefaults};
+const defaults={gamma:50,legacy:true,view:touchDevice()?3:6,fov:70,resolution:720,mipmap:true,viewBobbing:false,clouds:true,sensitivity:100,volume:50,effects:70,terrainScorch:100,debrisScorch:100,cycle:true,minutes:20,weather:'clear' as WeatherMode,weatherIntensity:100,weatherCycle:false,weatherMinutes:10,...touchDefaults};
 const config={...defaults};
 try{const saved=JSON.parse(localStorage.getItem('world-settings')??'{}');for(const key of Object.keys(config) as (keyof typeof config)[])if(typeof saved[key]===typeof defaults[key])Object.assign(config,{[key]:saved[key]});}catch{/* storage may be unavailable */}
 if(![0,480,720].includes(config.resolution))config.resolution=defaults.resolution;
@@ -726,6 +726,9 @@ async function init() {
   document.querySelectorAll<HTMLButtonElement>('[data-options-back]').forEach(button=>button.onclick=()=>menu('settings-menu'));
   function refreshDestruction(){
     $('blast-radius-option').hidden=!worldReady||!destruction||!!mpGuestEdits;
+    const showScorchOptions=worldReady&&!!fragments;
+    $('terrain-scorch-option').hidden=!showScorchOptions;
+    $('debris-scorch-option').hidden=!showScorchOptions;
     const radius=destruction?.radius??defaultBlastRadius;
     radiusField.value=String(radius);
     setText($('blast-radius-value'),'{count} blocks',{count:radius});
@@ -756,7 +759,7 @@ async function init() {
       if(field instanceof HTMLInputElement&&field.type==='checkbox')field.checked=Boolean(value);else field.value=String(value);
       if(field instanceof HTMLInputElement&&field.type==='range')Object.assign(config,{[key]:Number(field.value)});
       const output=document.getElementById(`${key}-value`);if(output){
-        let caption=`${config[key as keyof typeof config]}${['gamma','sensitivity','volume','effects','weatherIntensity','touchSensitivity','touchSize','touchOpacity'].includes(key)?'%':['minutes','weatherMinutes'].includes(key)?` ${t('min')}`:key==='view'?` ${t('chunks')}`:''}`;
+        let caption=`${config[key as keyof typeof config]}${['gamma','sensitivity','volume','effects','terrainScorch','debrisScorch','weatherIntensity','touchSensitivity','touchSize','touchOpacity'].includes(key)?'%':['minutes','weatherMinutes'].includes(key)?` ${t('min')}`:key==='view'?` ${t('chunks')}`:''}`;
         if(key==='fov')caption=config.fov===70?t('Normal'):config.fov===110?t('Quake Pro'):String(config.fov);
         if(key==='gamma'&&!config.legacy)caption=config.gamma===0?t('Moody'):config.gamma===100?t('Bright'):`+${config.gamma}%`;
         if((key==='volume'||key==='effects')&&value===0)caption=t('OFF');
@@ -764,6 +767,8 @@ async function init() {
       }
     }
     assets.gamma.value=config.legacy?0:config.gamma/100;consoleGamma.set(config.gamma,config.legacy);const gammaLabel=config.legacy?'Gamma':'Brightness';setText($('gamma-label'),gammaLabel);
+    assets.surface.scorch.value=config.terrainScorch/100;
+    assets.debrisScorch.value=config.debrisScorch/100;
     const filter=config.mipmap?NearestMipmapLinearFilter:NearestFilter;if(assets.opaque.map!.minFilter!==filter){assets.opaque.map!.minFilter=filter;assets.opaque.map!.needsUpdate=true;}
     const guest=mpActive&&mpRole==='guest';
     sky.cycle=config.cycle&&!guest;sky.minutes=config.minutes;sky.clouds=config.clouds;

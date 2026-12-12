@@ -20,6 +20,7 @@ vec3 minecraftLight(vec2 level,float glow) {
 }`;
 export class AssetManager {
   readonly surface=new BlastSurface();
+  readonly debrisScorch={value:1};
   atlasShader!:MeshBasicMaterial['onBeforeCompile'];
   readonly time={value:0};
   readonly daylight={value:1};readonly gamma={value:0};

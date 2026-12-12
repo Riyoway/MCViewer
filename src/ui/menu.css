@@ -71,6 +71,7 @@ body:not(.touch-device) #maps{bottom:78px}
 body:not(.touch-device) #add-menu .import-fields{top:34px;bottom:32px;overflow-y:auto}
 .touch-device #menus .destruction-row .option-button{height:44px;display:grid;place-items:center;font-size:14px}
 #blast-radius-option{grid-column:1/-1}
+body:not(.touch-device) #settings-menu:has(#terrain-scorch-option:not([hidden])) .options-grid{top:42px}
 
 #menus .option-button:hover,#menus .option-button:focus-visible{color:#ffffa0}
 

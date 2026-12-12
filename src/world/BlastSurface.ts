@@ -4,6 +4,7 @@ import {maxScorches,type Scorch} from '../minecraft/Blast';
 // Evaluate in world space, after atlas tint and lighting. Greedy quads can
 // span several blocks and the underlying mesh can be replaced by the worker.
 export class BlastSurface {
+  readonly scorch={value:1};
   private marks={value:Array.from({length:maxScorches},()=>new Vector4())};
   private count={value:0};
   private flash={value:0};
@@ -14,7 +15,7 @@ export class BlastSurface {
   }
   update(dt:number){this.flash.value=Math.max(0,this.flash.value-dt*2.75);}
   apply(shader:Parameters<MeshBasicMaterial['onBeforeCompile']>[0]){
-    Object.assign(shader.uniforms,{burns:this.marks,burnCount:this.count,blastFlash:this.flash});
+    Object.assign(shader.uniforms,{burns:this.marks,burnCount:this.count,blastFlash:this.flash,terrainScorch:this.scorch});
     shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>
       varying vec3 vSurface;`).replace('#include <begin_vertex>',`#include <begin_vertex>
       vSurface=(modelMatrix*vec4(position,1.)).xyz;`);
@@ -23,6 +24,7 @@ export class BlastSurface {
       uniform vec4 burns[${maxScorches}];
       uniform int burnCount;
       uniform float blastFlash;
+      uniform float terrainScorch;
       float sootHash(vec3 p){
         p=fract(p*.1031);
         p+=dot(p,p.yzx+33.33);
@@ -36,7 +38,7 @@ export class BlastSurface {
                    mix(mix(sootHash(i+d.xxy),sootHash(i+d.yxy),f.x),
                        mix(sootHash(i+d.xyy),sootHash(i+1.),f.x),f.y),f.z);
       }`).replace('#include <opaque_fragment>',`
-      if(burnCount>0){
+      if(burnCount>0&&terrainScorch>0.){
         float edge=10.;
         for(int i=0;i<burnCount;i++){
           vec4 mark=burns[i];
@@ -53,8 +55,10 @@ export class BlastSurface {
           float fringe=edge+1.95*(n-.5);
           float charred=1.-smoothstep(.06,1.54,fringe);
           vec3 ash=vec3(.014,.011,.009)*n*n;
-          outgoingLight=mix(outgoingLight,outgoingLight*vec3(.045,.031,.023)+ash,charred);
+          outgoingLight=mix(outgoingLight,outgoingLight*vec3(.045,.031,.023)+ash,charred*terrainScorch);
         }
+      }
+      if(burnCount>0&&blastFlash>0.){
         vec4 last=burns[burnCount-1];
         float light=max(0.,1.-distance(vSurface,last.xyz)/(last.w*2.6+2.));
         outgoingLight+=vec3(6.,1.75,.33)*light*light*blastFlash*blastFlash;

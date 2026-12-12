@@ -12,7 +12,7 @@ export interface Shard {
 export function fragmentMaterial(assets:AssetManager){
   const material=new MeshBasicMaterial({map:assets.opaque.map,alphaTest:.12});
   material.onBeforeCompile=shader=>{
-    Object.assign(shader.uniforms,{daylight:assets.daylight,gamma:assets.gamma});
+    Object.assign(shader.uniforms,{daylight:assets.daylight,gamma:assets.gamma,debrisScorch:assets.debrisScorch});
     shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>
       ${lightmap}
       attribute vec3 c0,c1,c2,c3,c4,c5,c6,c7;
@@ -35,12 +35,14 @@ export function fragmentMaterial(assets:AssetManager){
       vMapUv=region.xy+region.zw*faceUV;
       `);
     shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
+      uniform float debrisScorch;
       varying vec3 vLit;
       varying vec2 vBurn;`).replace('#include <color_fragment>',`
       vec4 lit=sRGBTransferOETF(diffuseColor);
       lit.rgb*=vLit;
       diffuseColor=sRGBTransferEOTF(lit);
-      diffuseColor.rgb*=mix(vec3(.22,.18,.15),vec3(.045,.031,.023),vBurn.x);
+      vec3 charred=mix(vec3(.22,.18,.15),vec3(.045,.031,.023),vBurn.x);
+      diffuseColor.rgb*=mix(vec3(1.),charred,debrisScorch);
       diffuseColor.rgb+=vec3(1.15,.36,.075)*vBurn.y;
       `);
   };
