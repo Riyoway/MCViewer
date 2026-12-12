@@ -1,10 +1,17 @@
 import type {Manifest,Vec3} from './types';
+import {maxScorches,validScorch,type Scorch} from './Blast';
 
 export class EditStore {
   readonly cells=new Map<string,string|null>();private timer:ReturnType<typeof setTimeout>|undefined;
   readonly originals=new Map<string,number>();
+  readonly scorches:Scorch[]=[];
   constructor(readonly name:string,private storage:Pick<Storage,'getItem'|'setItem'>|null=typeof localStorage==='undefined'?null:localStorage){
-    try{const data=JSON.parse(storage?.getItem(this.key)??'null');if(data?.version===1&&data.cells&&typeof data.cells==='object')for(const [key,value] of Object.entries(data.cells))if(/^-?\d+,-?\d+,-?\d+$/.test(key)&&(typeof value==='string'||value===null))this.cells.set(key,value);}catch{/* Invalid/unavailable browser storage leaves the original map intact. */}
+    try{
+      const data=JSON.parse(storage?.getItem(this.key)??'null');
+      if(data?.version!==1)return;
+      if(data.cells&&typeof data.cells==='object')for(const [key,value] of Object.entries(data.cells))if(/^-?\d+,-?\d+,-?\d+$/.test(key)&&(typeof value==='string'||value===null))this.cells.set(key,value);
+      if(Array.isArray(data.scorches))this.scorches.push(...data.scorches.slice(-maxScorches).filter(validScorch));
+    }catch{/* Invalid/unavailable browser storage leaves the original map intact. */}
   }
   private get key(){return `world-edits:${this.name}`;}
   private saveLater(){if(this.storage){clearTimeout(this.timer);this.timer=setTimeout(()=>this.flush(),250);}}
@@ -26,6 +33,11 @@ export class EditStore {
     }
     return changed;
   }
-  clear(){clearTimeout(this.timer);this.timer=undefined;this.cells.clear();this.originals.clear();this.flush();}
-  flush(){clearTimeout(this.timer);this.timer=undefined;try{this.storage?.setItem(this.key,JSON.stringify({version:1,cells:Object.fromEntries(this.cells)}));}catch{/* Quota/private mode: current session remains editable. */}}
+  scorch(mark:Scorch){
+    this.scorches.push(mark);
+    if(this.scorches.length>maxScorches)this.scorches.shift();
+    this.saveLater();
+  }
+  clear(){clearTimeout(this.timer);this.timer=undefined;this.cells.clear();this.originals.clear();this.scorches.length=0;this.flush();}
+  flush(){clearTimeout(this.timer);this.timer=undefined;try{this.storage?.setItem(this.key,JSON.stringify({version:1,cells:Object.fromEntries(this.cells),scorches:this.scorches}));}catch{/* Quota/private mode: current session remains editable. */}}
 }

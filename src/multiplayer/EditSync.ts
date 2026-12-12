@@ -45,14 +45,16 @@ export class EditSync {
   /** Send one successful local edit. Returns false (sends nothing) when empty. */
   broadcastEdit(changes: BlockChange[]): boolean {
     if(!changes?.length) return false;
-    this.seq++;
-    const message: EditMessage = {
-      kind: 'edit',
-      sender: this.localId,
-      seq: this.seq,
-      changes: changes.map(change => ({position: [...change.position] as Vec3, id: change.id})),
-    };
-    this.send(JSON.stringify(message));
+    // Large craters still respect the same per-message receive limit.
+    for(let i=0;i<changes.length;i+=256){
+      const message: EditMessage = {
+        kind: 'edit',
+        sender: this.localId,
+        seq: ++this.seq,
+        changes: changes.slice(i,i+256),
+      };
+      this.send(JSON.stringify(message));
+    }
     return true;
   }
 

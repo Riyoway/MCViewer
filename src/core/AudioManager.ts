@@ -6,6 +6,7 @@ export class AudioManager {
   private context:AudioContext|null=null;private buffers=new Map<string,Promise<AudioBuffer[]>>();error='';
   private rainVoices=new Set<AudioBufferSourceNode>();private rainGain:GainNode|null=null;private rainGeneration=0;private rainAudible=false;
   private forward=new Vector3();private up=new Vector3();
+  private blasts=new Map<string,AudioBuffer>();
   constructor(readonly sources:Record<string,string|null>,readonly sounds:Record<string,string[]>={}){}
   select(world:string){this.pause();this.error='';this.rainGeneration++;this.rainAudible=false;for(const source of this.rainVoices)source.stop();this.rainVoices.clear();if(this.track){this.track.removeAttribute('src');this.track.load();}const file=this.sources[world];this.track=file?new Audio(assetUrl(file)):null;if(this.track){const track=this.track;track.loop=true;track.volume=this.volume;track.preload='none';track.addEventListener('error',()=>{if(this.track===track&&track.error?.code!==1)this.error='Unable to load music. Please reload the page.';});}}
   async start(){
@@ -25,6 +26,29 @@ export class AudioManager {
   effect(key:string,level=.3,pitch?:number){
     if(this.context?.state!=='running'||!this.effectVolume)return;
     void this.load(key).then(buffers=>{if(!buffers.length)return;const source=this.context!.createBufferSource(),gain=this.context!.createGain();source.buffer=buffers[Math.floor(Math.random()*buffers.length)];source.playbackRate.value=pitch??(.95+Math.random()*.1);gain.gain.value=this.effectVolume*level;source.connect(gain);gain.connect(this.context!.destination);source.onended=()=>{source.disconnect();gain.disconnect();};source.start();}).catch(cause=>{this.error=String(cause);});
+  }
+  blastSound(kind:'launch'|'impact',distance=0){
+    const context=this.context;
+    if(context?.state!=='running'||!this.effectVolume)return;
+    let buffer=this.blasts.get(kind);
+    if(!buffer){
+      const impact=kind==='impact';
+      buffer=context.createBuffer(1,Math.floor(context.sampleRate*(impact?1.65:.38)),context.sampleRate);
+      const data=buffer.getChannelData(0);
+      let low=0,mid=0,phase=0;
+      for(let i=0;i<data.length;i++){
+        const t=i/context.sampleRate,noise=Math.random()*2-1;
+        low+=(noise-low)*.03;mid+=(noise-mid)*.25;
+        phase+=2*Math.PI*(impact?46+108*Math.exp(-t*19):120+350*Math.exp(-t*13))/context.sampleRate;
+        data[i]=impact?(.43*Math.sin(phase)+mid*.62)*Math.exp(-t*7)+low*1.7*Math.exp(-t*3)
+          :(.16*Math.sin(phase)+.65*mid)*Math.exp(-t*12);
+      }
+      this.blasts.set(kind,buffer);
+    }
+    const source=context.createBufferSource(),gain=context.createGain();
+    source.buffer=buffer;gain.gain.value=this.effectVolume/(1+distance*.045);
+    source.connect(gain);gain.connect(context.destination);
+    source.onended=()=>{source.disconnect();gain.disconnect();};source.start();
   }
   weather(sounds:readonly RainSound[],camera:Camera,audible:boolean){
     if(!audible&&this.rainAudible)this.rainGeneration++;

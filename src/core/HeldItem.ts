@@ -3,22 +3,25 @@ import {AssetManager,assetUrl} from './AssetManager';
 import {appendElement,emptyMesh} from '../minecraft/Mesher';
 import type {InventoryItem,UITheme} from '../ui/types';
 import type {PlayerModel} from './PlayerModel';
+import {launcherId} from '../minecraft/Blast';
+import {launcherGeometry} from './Launcher';
 
 export class HeldItem {
   readonly root=new Group();private pose=new Group();private key='';private pending='';private height=1;private revision=0;private requested?:InventoryItem;private theme?:UITheme;
   readonly thirdPerson=new Group();private thirdMesh?:Mesh;
   private blockMaterial:MeshBasicMaterial;
+  private launcherMaterial=new MeshBasicMaterial({vertexColors:true,fog:false});
   constructor(private assets:AssetManager,private readonly textures=new Map<string,Promise<MeshBasicMaterial|undefined>>()){
     this.root.matrixAutoUpdate=false;this.root.add(this.pose);
     this.blockMaterial=assets.opaque.clone();this.blockMaterial.fog=false;
-    this.blockMaterial.onBeforeCompile=(shader,renderer)=>{assets.opaque.onBeforeCompile(shader,renderer);shader.uniforms.entityLight=assets.entityLight;shader.vertexShader=shader.vertexShader.replace('attribute vec3 tileInfo;','uniform vec2 entityLight;attribute vec3 tileInfo;').replace('vLight=lightLevel;','vLight=entityLight;');};
+    this.blockMaterial.onBeforeCompile=(shader,renderer)=>{assets.atlasShader(shader,renderer);shader.uniforms.entityLight=assets.entityLight;shader.vertexShader=shader.vertexShader.replace('attribute vec3 tileInfo;','uniform vec2 entityLight;attribute vec3 tileInfo;').replace('vLight=lightLevel;','vLight=entityLight;');};
     this.blockMaterial.customProgramCacheKey=()=> 'minecraft-held-block-v1';
   }
   createReplica(){return new HeldItem(this.assets,this.textures);}
   select(item:InventoryItem|undefined,theme:UITheme){this.requested=item;this.theme=theme;this.pending=item?`${theme.itemsTexture}:${item.id}`:'';}
   private clearThird(){if(this.thirdMesh){this.thirdMesh.removeFromParent();(this.thirdMesh.material as MeshBasicMaterial).dispose();this.thirdMesh=undefined;}}
   clear(){this.revision++;this.clearThird();this.key=this.pending='';this.requested=undefined;this.height=0;for(const object of [...this.pose.children]){object.removeFromParent();if(object instanceof Mesh)object.geometry.dispose();}this.blockMaterial.map=this.assets.opaque.map;this.blockMaterial.needsUpdate=true;}
-  dispose(){this.clear();this.thirdPerson.removeFromParent();this.blockMaterial.dispose();}
+  dispose(){this.clear();this.thirdPerson.removeFromParent();this.blockMaterial.dispose();this.launcherMaterial.dispose();}
   showThirdPerson(model:PlayerModel,item:InventoryItem|undefined,theme:UITheme){
     this.select(item,theme);
     if(this.pending!==this.key){this.key=this.pending;void this.replace(item,theme);}
@@ -30,7 +33,9 @@ export class HeldItem {
     for(const object of [...this.pose.children]){this.pose.remove(object);if(object instanceof Mesh)object.geometry.dispose();}
     if(!item)return;
     let mesh:Mesh;
-    if(item.icon!==undefined){
+    if(item.id===launcherId){
+      mesh=new Mesh(launcherGeometry(),this.launcherMaterial);
+    }else if(item.icon!==undefined){
       const path=theme.itemsTexture;
       let loading=this.textures.get(path);
       if(!loading){
@@ -57,6 +62,11 @@ export class HeldItem {
     this.thirdPerson.position.set(1/16,-10/16,-.12);
     this.thirdPerson.rotation.set(item.block!==undefined?75*Math.PI/180:0,item.block!==undefined?Math.PI/4:0,0);
     this.thirdPerson.scale.setScalar(item.block!==undefined?.375:.5);
+    if(item.id===launcherId){
+      this.thirdPerson.position.set(1/16,-.4,-.17);
+      this.thirdPerson.scale.setScalar(1.05);
+      this.thirdPerson.rotation.set(-.32,0,0);
+    }
   }
   private attachThirdPerson(model:PlayerModel){
     if(this.thirdPerson.parent!==model.rightArm)model.rightArm.add(this.thirdPerson);
@@ -68,6 +78,14 @@ export class HeldItem {
     if(changing&&this.height<.1&&this.theme){this.key=this.pending;void this.replace(this.requested,this.theme);}
     this.root.visible=visible&&!!this.key;if(this.root.visible)model.hand.visible=false;
     const t=model.swingProgress,arc=t<1?Math.sin(Math.sqrt(t)*Math.PI):0,twist=t<1?Math.sin(t*t*Math.PI):0;
+    if(this.requested?.id===launcherId){
+      const geometry=this.thirdMesh?.geometry;
+      if(geometry?.userData.rocketVertices)geometry.setDrawRange(t<.83?geometry.userData.rocketVertices:0,Infinity);
+      this.root.matrix.makeRotationFromEuler(this.root.rotation.set(.23+.09*arc,.45,-.055))
+        .setPosition(.44,-.37-(1-this.height)*.6+.026*arc,-.84+.09*arc);
+      this.root.matrixWorldNeedsUpdate=true;
+      return;
+    }
     this.root.matrix.makeTranslation(.56-.4*arc,-.52-(1-this.height)*.6+(t<1?.2*Math.sin(Math.sqrt(t)*2*Math.PI):0),-.72-(t<1?.2*Math.sin(t*Math.PI):0))
       .multiply(new Matrix4().makeRotationY((45-20*twist)*Math.PI/180)).multiply(new Matrix4().makeRotationZ(-20*arc*Math.PI/180)).multiply(new Matrix4().makeRotationX(-80*arc*Math.PI/180)).multiply(new Matrix4().makeRotationY(-Math.PI/4));
     this.root.matrixWorldNeedsUpdate=true;

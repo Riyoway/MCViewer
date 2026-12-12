@@ -53,9 +53,9 @@ export class Collision {
     });
     position[1]=target;return Math.abs(target-y-dy)>.00001;
   }
-  particleMove(position:Vec3,velocity:Vec3):Vec3 {
-    // Native particles clip a .2 x .2 AABB in Y, then the larger horizontal axis.
-    const min:Vec3=[position[0]-.1,position[1],position[2]-.1],max:Vec3=[position[0]+.1,position[1]+.2,position[2]+.1];
+  particleMove(position:Vec3,velocity:Vec3,radius=.1):Vec3 {
+    // Clip a box from its bottom centre in Y, then the larger horizontal axis.
+    const min:Vec3=[position[0]-radius,position[1],position[2]-radius],max:Vec3=[position[0]+radius,position[1]+2*radius,position[2]+radius];
     const boxes:{min:Vec3;max:Vec3}[]=[],delta=[...velocity] as Vec3;
     this.each(min.map((n,i)=>n+Math.min(0,delta[i])) as Vec3,max.map((n,i)=>n+Math.max(0,delta[i])) as Vec3,(a,b)=>boxes.push({min:a,max:b}));
     for(const axis of Math.abs(delta[0])<Math.abs(delta[2])?[1,2,0]:[1,0,2]){

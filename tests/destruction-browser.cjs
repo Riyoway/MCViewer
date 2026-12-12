@@ -1,0 +1,105 @@
+const assert=require('node:assert/strict');
+const {mkdirSync}=require('node:fs');
+const {chromium}=require('playwright');
+const {writeUncompressed}=require('prismarine-nbt');
+const {gzipSync,zlibSync,zipSync}=require('fflate');
+
+// A flat imported chunk keeps the expected contact and edit bounds independent
+// of sample worlds, with enough space to fire from beyond creative reach.
+function fixture(){
+  const tag=(type,value)=>({type,value}),compound=value=>tag('compound',value);
+  const nbt=value=>writeUncompressed({name:'',type:'compound',value});
+  const level=nbt({Data:compound({SpawnX:tag('int',8),SpawnY:tag('int',16),SpawnZ:tag('int',3),DataVersion:tag('int',3465)})});
+  const chunk=zlibSync(nbt({DataVersion:tag('int',3465),xPos:tag('int',0),zPos:tag('int',0),isLightOn:tag('byte',0),
+    sections:tag('list',{type:'compound',value:[{Y:tag('byte',0),block_states:compound({
+      palette:tag('list',{type:'compound',value:[{Name:tag('string','minecraft:stone')}]})
+    })}]})}));
+  const region=new Uint8Array(12288),view=new DataView(region.buffer);
+  view.setUint32(0,513);view.setUint32(8192,chunk.length+1);region[8196]=2;region.set(chunk,8197);
+  return Buffer.from(zipSync({'level.dat':gzipSync(level),'region/r.0.0.mca':region}));
+}
+
+async function exercise(browser,touch){
+  const name=touch?'touch':'desktop';
+  const page=await browser.newPage({viewport:{width:960,height:540},hasTouch:touch,isMobile:touch});
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',msg=>{if(msg.type()==='error'&&msg.text().includes('THREE.'))errors.push(msg.text());});
+  const activate=selector=>page.locator(selector)[touch?'tap':'click']();
+  const capture=phase=>page.screenshot({path:'test-results/destruction/'+name+'-'+phase+'.png'});
+  const ready=async()=>{
+    await page.waitForFunction(()=>mcViewer.player?.active&&mcViewer.world?.stats.loaded===1,null,{timeout:60000});
+    await page.waitForFunction(()=>!mcViewer.world.stats.editing);
+  };
+  const pause=async()=>{
+    if(touch)await activate('.touch-pause');else await page.keyboard.press('Escape');
+    await page.locator('#pause-menu').waitFor({state:'visible'});
+  };
+  await page.addInitScript(()=>{
+    localStorage.setItem('viewer-language','ja');
+    localStorage.setItem('world-settings',JSON.stringify({volume:0,effects:0,view:3,cycle:false}));
+  });
+  await page.goto(process.env.DESTRUCTION_TEST_URL||'http://127.0.0.1:5180/?debug');
+  await page.waitForFunction(()=>window.mcViewer,null,{timeout:90000});
+  await activate('#home-worlds');await activate('#add-world');
+  assert.equal(await page.isChecked('#import-destruction'),false);
+  await page.locator('#world-zip').setInputFiles({name:'Test.zip',mimeType:'application/zip',buffer:fixture()});
+  await activate('label:has(#import-destruction)');await capture('import');
+  await activate('#confirm-import');await ready();
+  assert.equal(await page.evaluate(()=>mcViewer.hud.selectedItem?.id),'rocket_launcher');
+  if(touch)await activate('.touch-inventory');else await page.keyboard.press('e');
+  await page.locator('#item-search').fill('ロケット');
+  assert.equal(await page.locator('#inventory-panel [data-item=rocket_launcher]').count(),2);
+  await capture('inventory');
+  if(touch)await activate('#touch-inventory-close');else await page.keyboard.press('Escape');
+  await ready();
+  await pause();await activate('#pause-settings');
+  assert.equal(await page.inputValue('#blast-radius'),'3');
+  await page.locator('#blast-radius').press('End');
+  assert.equal(await page.inputValue('#blast-radius'),'6');
+  await capture('settings');
+  await activate('#settings-back');await activate('#resume');await ready();
+  await page.evaluate(()=>{
+    const p=mcViewer.player;
+    p.position.splice(0,3,8,20,3);
+    p.movement.flying=true;p.yaw=Math.PI;p.pitch=-Math.PI/4;p.update(.1);
+  });
+  await capture('before');
+  if(touch)await page.touchscreen.tap(480,270);else await page.mouse.click(480,270);
+  await page.waitForFunction(()=>mcViewer.world.edits.scorches.length===1);
+  await capture('impact');
+  await page.waitForFunction(()=>!mcViewer.world.stats.editing&&!mcViewer.destruction.cloud.mesh.visible);
+  const result=await page.evaluate(()=>{
+    const {world,destruction}=mcViewer;
+    return {cells:world.edits.cells.size,mark:world.edits.scorches[0],error:world.error,
+      bottom:world.voxels.get(8,10,8),rim:world.voxels.get(1,15,8),resting:destruction.fragments.mesh.visible};
+  });
+  assert.equal(result.error,'');assert.equal(result.mark.radius,6);
+  assert(result.cells>256);assert.equal(result.bottom,0);assert(result.rim);
+  assert.equal(result.resting,false);
+  await capture('after');
+  await pause();await activate('#change-map');await activate('#home-worlds');
+  await activate('#maps [role=option]');
+  assert(await page.isChecked('#destruction-mode'));
+  await activate('#enter');await ready();
+  assert.deepEqual(await page.evaluate(()=>[mcViewer.destruction.radius,mcViewer.world.edits.cells.size,mcViewer.world.edits.scorches.length]),[6,result.cells,1]);
+  await pause();await activate('#reset-map');await activate('#confirm-reset');await ready();
+  assert.deepEqual(await page.evaluate(()=>[mcViewer.world.edits.cells.size,mcViewer.world.edits.scorches.length]),[0,0]);
+  await pause();await activate('#change-map');await activate('#home-worlds');
+  await activate('#maps [role=option]');await activate('label:has(#destruction-mode)');
+  assert.equal(await page.isChecked('#destruction-mode'),false);
+  await activate('#enter');await ready();
+  assert.equal(await page.evaluate(()=>!!mcViewer.destruction||!!mcViewer.hud.item('rocket_launcher')),false);
+  await pause();await activate('#pause-settings');
+  assert.equal(await page.isVisible('#blast-radius-option'),false);
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log(name,'import, inventory, radius, impact, restore, reset and opt-out passed.',result);
+}
+
+(async()=>{
+  mkdirSync('test-results/destruction',{recursive:true});
+  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL,headless:true,args:['--enable-unsafe-swiftshader']});
+  try{for(const touch of [false,true])await exercise(browser,touch);}
+  finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

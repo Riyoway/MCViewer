@@ -9,6 +9,7 @@ import { fluidHeight,fluidKind } from './Fluid';
 import {traceBlock,type BlockHit} from './Target';
 import {Building,type BlockChange} from './Building';
 import {EditStore} from './EditStore';
+import {blastCells,blastRadius} from './Blast';
 import {runEditJob,type EditJob,type EditResult} from './EditJob';
 import type {WorldSource} from '../viewer/ImportWorld';
 
@@ -122,6 +123,17 @@ export class World {
   private inBounds(p:Vec3){const bounds=this.data.bounds??{min:[-Infinity,0,-Infinity],max:[Infinity,320,Infinity]};return p.every((n,i)=>Number.isInteger(n)&&n>=bounds.min[i]&&n<bounds.max[i]);}
   private validPosition(p:Vec3){return this.inBounds(p)&&this.collision.loaded(p[0],p[2]);}
   destroy(hit:BlockHit){const changes=this.building.destroy(hit);return changes.length?this.change(changes):false;}
+  explode(hit:BlockHit,radius:number){
+    radius=blastRadius(radius);
+    const changes:BlockChange[]=[];
+    const cells=blastCells(this.voxels,this.assets.manifest.blocks,hit,radius).filter(cell=>{
+      const edits=this.building.destroy(cell);
+      changes.push(...edits);
+      return edits.length>0;
+    });
+    if(changes.length&&this.change(changes))this.edits.scorch({point:hit.point,radius});
+    return cells;
+  }
   place(item:string,hit:BlockHit,direction:Vec3,player:Vec3){const changes=this.building.place(item,hit,direction,player);return changes?this.change(changes):false;}
   applyRemote(changes:BlockChange[]){
     const blocks=this.assets.manifest.blocks;
@@ -138,12 +150,19 @@ export class World {
     for(let y=this.data.bounds?.min[1]??0;y<(this.data.bounds?.max[1]??320);y++){const block=this.assets.manifest.blocks[this.voxels.get(p[0],y,p[2])];if(block?.solid||block?.fluid){column.surface[index]=Math.max(column.surface[index],y+(block.fluid?1:Math.max(0,...block.collision.map(box=>box.to[1]))));column.rainSurface[index]=y+1;}}
   }
   private refreshLighting(positions:Vec3[]){for(const p of positions)this.lightEdits.set(p.join(','),p);}
-  private setBlock({position:p,id}:BlockChange){const old=this.voxels.get(...p);if(old===id)return false;this.edits.record(p,old,id,this.assets.manifest);this.voxels.set(...p,id);this.markDirty(p);this.refreshSurface(p);
+  private setBlock({position:p,id}:BlockChange){const old=this.voxels.get(...p);if(old===id)return false;this.edits.record(p,old,id,this.assets.manifest);this.voxels.set(...p,id);this.markDirty(p);
     const key=`${p[0]>>4},${p[1]>>4},${p[2]>>4}`,column=this.loaded.get(`${p[0]>>4},${p[2]>>4}`);if(column&&!column.keys.includes(key))column.keys.push(key);
     const doorKey=p.join(','),oldMesh=this.doorMeshes.get(doorKey);if(oldMesh){oldMesh.removeFromParent();this.doorMeshes.delete(doorKey);}
     if(/door$/.test(this.assets.manifest.blocks[id]?.name??'')&&column){const mesh=this.door(id,this.light(...p));mesh.position.set(...p);column.group.add(mesh);this.doorMeshes.set(doorKey,mesh);}return true;
   }
-  private finishChanges(positions:Vec3[]){if(positions.length){this.revision++;this.refreshLighting(positions);this.pumpEdits();}}
+  private finishChanges(positions:Vec3[]){
+    if(!positions.length)return;
+    // A crater can remove many blocks from the same vertical stack.
+    const stacks=new Map<string,Vec3>();
+    for(const p of positions)stacks.set(`${p[0]},${p[2]}`,p);
+    for(const p of stacks.values())this.refreshSurface(p);
+    this.revision++;this.refreshLighting(positions);this.pumpEdits();
+  }
   private change(changes:BlockChange[],neighbors=true){const positions:Vec3[]=[];for(const change of changes)if(this.setBlock(change))positions.push(change.position);if(!positions.length)return false;
     // Connected shapes and unsupported attachments are local, deterministic updates.
     if(neighbors){let frontier=[...positions];for(let pass=0;pass<4&&frontier.length;pass++){const next:Vec3[]=[];for(const p of frontier)for(const change of this.building.neighbors(p))if(this.setBlock(change)){next.push(change.position);positions.push(change.position);}frontier=next;}}

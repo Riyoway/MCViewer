@@ -33,6 +33,14 @@ A browser-based Minecraft world viewer built with Three.js, TypeScript and Vite.
 
 Imported worlds, resource packs and world edits are stored in the browser. Reset World removes local edits to the selected world.
 
+### Destruction Mode
+
+Turn on **Destruction Mode** when adding a world or after selecting a saved or sample world. It starts off for each world. The Rocket Launcher appears first in the creative inventory and fills an empty hotbar slot if one is available. With it selected, click either mouse button or tap the world to fire.
+
+In **Options → Blast Radius**, choose a radius from 1 to 6 blocks. The default is 3. In multiplayer the host sets the mode and radius. Impacts break terrain, throw out textured fragments and leave scorch marks on exposed surfaces. The browser saves terrain edits and the latest 24 scorch marks. Switching the mode off keeps existing edits. **Reset World** clears all edits, including craters and scorch marks.
+
+### Touch controls
+
 On a phone or tablet, open a world to show the touch controls automatically.
 Swipe to look, use the left control to move, and double-tap Jump to start flying.
 Double-tap Descend to stop flying. Tap a block to use/place, or hold to break.
@@ -69,6 +77,8 @@ npm test
 npm run build
 npm run preview
 ```
+
+With the development server on port 5180, `npm run test:destruction-browser` checks a generated Java world ZIP on desktop and touch layouts, including the inventory, radius control, impact, reload, reset and mode switch.
 
 With the development server on port 5180, `npm run test:multiplayer-browser` checks the invite, shared edits and disconnect in two browser contexts. Set `MULTIPLAYER_TEST_SIGNAL_RETRY=1` to simulate drops with PeerServer Cloud, `BROWSER_CHANNEL` to use a different Chromium installation or `MULTIPLAYER_WORLD_ZIP` to test manual signaling and transfer of an imported Java world.
 

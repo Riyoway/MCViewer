@@ -63,7 +63,7 @@ export class Building {
     this.notify?.(changes);
     return changes;
   }
-  destroy(hit:BlockHit):BlockChange[]{
+  destroy(hit:Pick<BlockHit,'position'|'id'>):BlockChange[]{
     const block=this.manifest.blocks[hit.id];if(!block||block.fluid||!this.valid(hit.position))return [];
     const props=properties(block),water=props.waterlogged==='true'?this.manifest.lookup[`${block.theme}:water[level=0]`]??0:0,changes:BlockChange[]=[{position:hit.position,id:water}];
     let other:Vec3|undefined;

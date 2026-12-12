@@ -5,6 +5,8 @@ import { Inventory,filterItems } from './Inventory';
 import type { UIAssets,UITheme,InventoryItem } from './types';
 import {itemNames,t} from './Language';
 import {hotbarSlots,type ControlAction} from '../core/KeyBindings';
+import {launcherId} from '../minecraft/Blast';
+import launcherIcon from './launcher.svg';
 
 // Native GUI pixels: 182 x 22 hotbar and 195 x 136 creative search inventory.
 export class Hud {
@@ -19,7 +21,7 @@ export class Hud {
   private material:MeshBasicMaterial;
   private constructor(readonly assets:AssetManager,readonly data:UIAssets){
     this.material=assets.opaque.clone();this.material.map=assets.opaque.map!.clone();this.material.map.minFilter=NearestFilter;this.material.map.needsUpdate=true;
-    this.material.fog=false;this.material.onBeforeCompile=shader=>{assets.opaque.onBeforeCompile(shader,this.iconRenderer!);shader.uniforms.daylight={value:1};shader.uniforms.gamma={value:0};shader.uniforms.voxelTime={value:0};};
+    this.material.fog=false;this.material.onBeforeCompile=shader=>{assets.atlasShader(shader,this.iconRenderer!);shader.uniforms.daylight={value:1};shader.uniforms.gamma={value:0};shader.uniforms.voxelTime={value:0};};
     this.material.customProgramCacheKey=()=> 'minecraft-gui-items-v1';this.camera.position.z=4;
     this.selection.className='hotbar-selection';this.hotbar.append(this.selection);
     for(let i=0;i<9;i++){
@@ -57,9 +59,12 @@ export class Hud {
     return new Hud(assets,data);
   }
   private slot(x:number,y:number){const button=document.createElement('button');button.className='inventory-slot';button.style.left=`${x}px`;button.style.top=`${y}px`;button.tabIndex=-1;button.addEventListener('pointerleave',()=>this.tooltip.hidden=true);this.panel.append(button);return button;}
-  selectWorld(name:string,theme?:string){
+  selectWorld(name:string,theme?:string,destruction=false){
     this.material.map!.dispose();this.material.map=this.assets.opaque.map!.clone();this.material.map.minFilter=NearestFilter;this.material.map.needsUpdate=true;this.material.needsUpdate=true;
-    this.world=name;this.theme=this.data.themes[theme??(name.startsWith('tutorial')?'vanilla':name)]??this.data.themes.vanilla;this.icons.clear();this.catalog=this.theme.items;this.search.value='';this.row=0;
+    const base=this.data.themes[theme??(name.startsWith('tutorial')?'vanilla':name)]??this.data.themes.vanilla;
+    const launcher:InventoryItem={id:launcherId,name:t('Rocket Launcher'),firstPerson:{rotation:[0,0,0],translation:[0,0,0],scale:[1,1,1]}};
+    this.world=name;this.theme=destruction?{...base,items:[launcher,...base.items]}:base;
+    this.hovered=null;this.icons.clear();this.catalog=this.theme.items;this.search.value='';this.row=0;
     this.hotbar.style.backgroundImage=`url("${assetUrl(this.theme.hotbar)}")`;this.panel.style.backgroundImage=`url("${assetUrl(this.theme.inventory)}")`;
     // A hidden inventory's CSS image otherwise waits until the first tap to load.
     for(const path of [this.theme.inventory,this.theme.scroller]){const image=new Image();image.src=assetUrl(path);}
@@ -67,11 +72,17 @@ export class Hud {
     (document.querySelector('.crosshair') as HTMLElement).style.backgroundImage=`url("${assetUrl(this.theme.crosshair)}")`;
     const crosshair=document.querySelector('.crosshair') as HTMLElement;crosshair.style.width=`${this.theme.crosshairSize[0]}px`;crosshair.style.height=`${this.theme.crosshairSize[1]}px`;
     let saved:unknown;try{saved=JSON.parse(localStorage.getItem(`hotbar:${name}`)??'null');}catch{/* storage may be unavailable */}
-    this.inventory.load(saved,this.theme.items);this.drawHotbar();this.drawCatalog();this.setLegacy(this.legacy);
+    this.inventory.load(saved,this.theme.items);
+    if(destruction&&!this.inventory.hotbar.includes(launcherId)){
+      const empty=this.inventory.hotbar.indexOf(null);
+      if(empty>=0)this.inventory.assign(launcherId,empty);
+    }
+    this.drawHotbar();this.drawCatalog();this.setLegacy(this.legacy);
   }
   setLegacy(legacy:boolean){this.legacy=legacy;if(this.theme){this.selection.style.backgroundImage=`url("${assetUrl(legacy?this.theme.legacySelection:this.theme.selection)}")`;const [width,height]=legacy?this.theme.legacySelectionSize:this.theme.selectionSize;this.selection.style.width=`${width}px`;this.selection.style.height=`${height}px`;}}
   setLanguage(){
     const names=itemNames();for(const theme of Object.values(this.data.themes))for(const item of theme.items)item.name=names[item.id]??item.id.replaceAll('_',' ');
+    const launcher=this.item(launcherId);if(launcher)launcher.name=t('Rocket Launcher');
     if(this.theme){this.catalog=filterItems(this.theme.items,this.search.value);this.row=Math.min(this.row,this.maxRow);this.drawCatalog();this.drawHotbar();this.showTooltip(this.hovered);}
   }
   select(slot:number){this.inventory.select(slot);this.drawHotbar();}
@@ -107,7 +118,8 @@ export class Hud {
   private icon(element:HTMLElement,item?:InventoryItem){
     element.replaceChildren();element.dataset.item=item?.id??'';element.setAttribute('aria-label',item?.name??t('Empty Slot'));if(!item)return;
     const sprite=document.createElement('span');sprite.className='item-icon';
-    if(item.icon!==undefined){sprite.style.backgroundImage=`url("${assetUrl(this.theme.itemsTexture)}")`;sprite.style.backgroundSize=`${this.theme.itemColumns*16}px auto`;sprite.style.backgroundPosition=`${-item.icon%this.theme.itemColumns*16}px ${-Math.floor(item.icon/this.theme.itemColumns)*16}px`;}
+    if(item.id===launcherId)sprite.style.backgroundImage=`url("${launcherIcon}")`;
+    else if(item.icon!==undefined){sprite.style.backgroundImage=`url("${assetUrl(this.theme.itemsTexture)}")`;sprite.style.backgroundSize=`${this.theme.itemColumns*16}px auto`;sprite.style.backgroundPosition=`${-item.icon%this.theme.itemColumns*16}px ${-Math.floor(item.icon/this.theme.itemColumns)*16}px`;}
     else if(item.block!==undefined)sprite.style.backgroundImage=`url("${this.blockIcon(item)}")`;
     element.append(sprite);
   }

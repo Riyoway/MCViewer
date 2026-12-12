@@ -61,9 +61,15 @@ body:not(.touch-device) .home-buttons{top:min(calc(25% + 48px),max(56px,calc(100
 #skin-preview{height:180px;touch-action:none;outline:none;cursor:grab}#skin-preview:active{cursor:grabbing}#skin-preview:focus-visible{outline:1px solid #fff}
 .skin-actions{display:grid;gap:6px}.skin-actions p{margin:0;overflow-wrap:anywhere;line-height:12px}.skin-actions>label{position:relative}
 #skin-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#menus .skin-actions .option-button{border:2px solid transparent;border-image:url('/menu/button.png') 2 fill stretch;height:20px;padding:2px 4px;font-size:8px;color:#fff;text-align:center;line-height:12px;cursor:pointer}
-#menus .skin-actions .option-button:hover,#menus .skin-actions .option-button:focus-visible{border-image-source:url('/menu/hover.png');color:#ffffa0;outline:none}
-#menus .skin-actions .option-button[aria-disabled=true]{border-image-source:url('/menu/disabled.png');color:#a0a0a0;cursor:default}
+#menus :is(.skin-actions,.destruction-row) .option-button{border:2px solid transparent;border-image:url('/menu/button.png') 2 fill stretch;height:20px;padding:2px 4px;font-size:8px;color:#fff;text-align:center;line-height:12px;cursor:pointer}
+#menus :is(.skin-actions,.destruction-row) .option-button:is(:hover,:focus-visible){border-image-source:url('/menu/hover.png');color:#ffffa0;outline:none}
+#menus :is(.skin-actions,.destruction-row) .option-button[aria-disabled=true]{border-image-source:url('/menu/disabled.png');color:#a0a0a0;cursor:default}
+.destruction-row{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:4px;text-align:center}
+.destruction-row:has([aria-pressed=true]) .muted{color:#ffdf84}
+body:not(.touch-device) #maps{bottom:78px}
+body:not(.touch-device) #add-menu .import-fields{top:34px;bottom:32px;overflow-y:auto}
+.touch-device #menus .destruction-row .option-button{height:44px;display:grid;place-items:center;font-size:14px}
+#blast-radius-option{grid-column:1/-1}
 
 #menus .option-button:hover,#menus .option-button:focus-visible{color:#ffffa0}
 

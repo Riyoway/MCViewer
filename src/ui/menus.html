@@ -8,7 +8,10 @@
 </main>
 <section id="map-menu" data-screen class="world-screen" hidden>
   <h1 id="world-list-title">Select World</h1><div id="maps" class="world-list" role="listbox" aria-label="World"></div>
-  <div class="list-actions"><div class="button-row"><button id="enter" disabled>Play Selected World</button><button id="add-world">Add World</button></div><div class="button-row"><button id="delete-world" disabled>Delete</button><button id="switch-worlds">Samples</button><button id="worlds-back">Cancel</button></div></div>
+  <div class="list-actions">
+    <div class="destruction-row"><label><input id="destruction-mode" type="checkbox" disabled />Destruction Mode</label><span class="muted">Adds the Rocket Launcher</span></div>
+    <div class="button-row"><button id="enter" disabled>Play Selected World</button><button id="add-world">Add World</button></div><div class="button-row"><button id="delete-world" disabled>Delete</button><button id="switch-worlds">Samples</button><button id="worlds-back">Cancel</button></div>
+  </div>
 </section>
 <section id="multiplayer-menu" data-screen class="world-screen" hidden>
   <h1>Multiplayer</h1><div class="import-fields"><label for="mp-world" id="mp-world-label">World</label><button id="mp-world" aria-labelledby="mp-world-label mp-world" aria-controls="mp-world-menu">Select World</button><label>Invite link or room code<input id="room-code-input" maxlength="512" autocomplete="off" spellcheck="false" /></label><label><input id="manual-connection" type="checkbox" /> Manual connection</label><p id="room-error" class="world-details" role="alert" hidden></p></div><div class="list-actions"><div class="button-row"><button id="create-room">Create</button><button id="join-room">Join</button></div><div class="button-row"><button id="multiplayer-back">Cancel</button></div></div>
@@ -24,7 +27,9 @@
   <h1>Add World</h1><div class="import-fields">
     <label>World Name<input id="world-name" maxlength="64" autocomplete="off" spellcheck="false" value="New World" /></label>
     <p class="muted">Saved Java Edition world</p><div class="button-row"><button id="pick-world">Select ZIP...</button><button id="pick-folder">Select Folder...</button></div><p id="world-file-name" class="filename">None selected</p>
-    <label>Resource Pack</label><div class="button-row"><button id="pick-import-pack">Select ZIP...</button><button id="clear-import-pack">Default</button></div><p id="import-pack-name" class="filename">Default</p><p class="muted">Worlds are saved in this browser.</p>
+    <label>Resource Pack</label><div class="button-row"><button id="pick-import-pack">Select ZIP...</button><button id="clear-import-pack">Default</button></div><p id="import-pack-name" class="filename">Default</p>
+    <div class="destruction-row"><label><input id="import-destruction" type="checkbox" />Destruction Mode</label><span class="muted">Adds the Rocket Launcher</span></div>
+    <p class="muted">Worlds are saved in this browser.</p>
   </div><div class="bottom-actions button-row"><button id="confirm-import" disabled>Add World</button><button id="cancel-import">Cancel</button></div>
 </section>
 <section id="loading-menu" data-screen class="loading-screen" hidden><h1 id="loading-title">Loading world</h1><p id="loading" role="status" aria-live="polite">Loading assets...</p><progress id="load-progress"></progress><button id="cancel-loading">Cancel</button></section>
@@ -41,6 +46,7 @@
 <section id="settings-menu" data-screen class="options-screen" hidden><h1>Options</h1><div class="options-grid">
   <label>FOV: <output id="fov-value">70</output><input id="fov" type="range" min="30" max="110" value="70" /></label><label>Style<select id="legacy"><option value="true">Legacy Console</option><option value="false">Java</option></select></label>
   <button data-submenu="sound-menu">Music & Sounds...</button><button data-submenu="video-menu">Video Settings...</button><button data-submenu="controls-menu">Controls...</button><button data-submenu="world-settings-menu">Time & Weather...</button><button id="settings-pack">Resource Pack...</button><button id="reset-settings">Reset Options</button><button id="settings-language">Language...</button><button id="settings-skin">Skin...</button>
+  <label id="blast-radius-option" hidden>Blast Radius: <output id="blast-radius-value"></output><input id="blast-radius" type="range" min="1" max="6" value="3" step="1" /></label>
 </div><button id="settings-back" class="done-button">Done</button></section>
 <section id="video-menu" data-screen class="options-screen" hidden><h1>Video Settings</h1><div class="options-grid">
   <label><span id="gamma-label">Gamma</span>: <output id="gamma-value">50%</output><input id="gamma" type="range" min="0" max="100" step="1" value="50" /></label><label>Render Distance: <output id="view-value">6 chunks</output><input id="view" type="range" min="3" max="12" value="6" /></label>

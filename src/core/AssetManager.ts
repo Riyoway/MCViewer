@@ -2,6 +2,7 @@ import { TextureLoader, NearestFilter, NearestMipmapLinearFilter, SRGBColorSpace
 import type { Texture } from 'three';
 import type { Manifest, MeshData } from '../minecraft/types';
 import type { PackedMesh } from '../minecraft/binary';
+import {BlastSurface} from '../world/BlastSurface';
 
 const external=import.meta.env?.VITE_ASSET_BASE_URL,base=(external||`${import.meta.env?.BASE_URL??'/'}generated`).replace(/\/$/,'');
 export const assetUrl=(file:string)=>/^(blob:|data:|https?:)/.test(file)?file:`${base}/${file}`;
@@ -18,6 +19,8 @@ vec3 minecraftLight(vec2 level,float glow) {
   return clamp(mix(light,vec3(.75),.04),0.0,1.0);
 }`;
 export class AssetManager {
+  readonly surface=new BlastSurface();
+  atlasShader!:MeshBasicMaterial['onBeforeCompile'];
   readonly time={value:0};
   readonly daylight={value:1};readonly gamma={value:0};
   readonly entityLight={value:new Vector2(1,0)};
@@ -42,7 +45,7 @@ export class AssetManager {
     texture.magFilter=NearestFilter;texture.minFilter=NearestMipmapLinearFilter;texture.generateMipmaps=true;texture.colorSpace=SRGBColorSpace;
     const material=new MeshBasicMaterial({map:texture,vertexColors:true,alphaTest:.1});
     const assets=new AssetManager(manifest,material);
-    material.onBeforeCompile=shader=>{
+    assets.atlasShader=shader=>{
       shader.uniforms.voxelTime=assets.time;
       shader.uniforms.daylight=assets.daylight;shader.uniforms.gamma=assets.gamma;
       // Tile IDs must stay exact: interpolation can round into the previous atlas row.
@@ -74,8 +77,12 @@ export class AssetManager {
         diffuseColor.rgb*=minecraftLight(vLight,vGlow);
         diffuseColor=sRGBTransferEOTF(diffuseColor);`);
     };
-    assets.transparent.onBeforeCompile=material.onBeforeCompile;
-    material.customProgramCacheKey=()=> 'minecraft-atlas-v4';
+    assets.transparent.onBeforeCompile=assets.atlasShader;
+    material.onBeforeCompile=(shader,renderer)=>{
+      assets.atlasShader(shader,renderer);
+      assets.surface.apply(shader);
+    };
+    material.customProgramCacheKey=()=> 'minecraft-terrain-v5';
     return assets;
   }
   skinMaterial(texture:Texture) {
