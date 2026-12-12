@@ -15,7 +15,8 @@ async function checkLayout(page){
   const fits=await page.locator('#controls-menu').evaluate(panel=>{
     const footer=panel.querySelector('.controls-actions').getBoundingClientRect();
     const list=panel.querySelector('.binding-list');
-    return footer.bottom<=innerHeight&&list.clientHeight>0&&list.scrollHeight>list.clientHeight&&list.scrollWidth<=list.clientWidth;
+    const style=getComputedStyle(list);
+    return style.borderTopWidth==='0px'&&style.borderBottomWidth==='0px'&&footer.bottom<=innerHeight&&list.clientHeight>0&&list.scrollHeight>list.clientHeight&&list.scrollWidth<=list.clientWidth;
   });
   assert(fits,'Bindings scroll within the viewport while the footer stays visible');
 }
