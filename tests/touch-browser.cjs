@@ -52,12 +52,12 @@ const fs=require('node:fs');fs.mkdirSync('test-results/touch',{recursive:true});
  await page.locator('#pause-settings').tap();await page.locator('[data-submenu="controls-menu"]').tap();await page.locator('[data-submenu="touch-menu"]').tap();
  await page.screenshot({path:'test-results/touch/mobile-settings.png'});
  await page.locator('label:has(#touchMode)').tap();assert.equal(await page.evaluate(()=>window.mcViewer.config.touchMode),'dpad-tap');
- await page.locator('#touch-menu [data-options-back]').tap();await page.locator('#settings-back').tap();await page.locator('#resume').tap();
+ await page.locator('#touch-controls-back').tap();await page.locator('#controls-back').tap();await page.locator('#settings-back').tap();await page.locator('#resume').tap();
  assert(await page.locator('.touch-dpad').isVisible());const pad=await page.locator('.touch-dpad').boundingBox();
  touches=[{x:pad.x+pad.width/2,y:pad.y+pad.height/6,id:1}];await send('touchStart');assert.equal(await page.evaluate(()=>window.mcViewer.touch.input.motion.forward),1,'Native D-pad forward');touches[0].x=pad.x+pad.width/6;await send('touchMove');assert.equal(await page.evaluate(()=>window.mcViewer.touch.input.motion.strafe),-1,'Sliding to diagonal works');touches=[];await send('touchEnd');
  await page.locator('.touch-pause').tap();await page.locator('#pause-settings').tap();await page.locator('[data-submenu="controls-menu"]').tap();await page.locator('[data-submenu="touch-menu"]').tap();
  await page.locator('label:has(#touchMode)').tap();assert.equal(await page.evaluate(()=>window.mcViewer.config.touchMode),'joystick-crosshair');
- await page.locator('#touch-menu [data-options-back]').tap();await page.locator('#settings-back').tap();await page.locator('#resume').tap();
+ await page.locator('#touch-controls-back').tap();await page.locator('#controls-back').tap();await page.locator('#settings-back').tap();await page.locator('#resume').tap();
  assert(await page.locator('.touch-attack').isVisible());assert(await page.locator('.crosshair').isVisible());
  // Vite's SPA fallback can return HTML with status 200 for a missing PNG.
  // Decode visible control backgrounds as images, including the Use button.

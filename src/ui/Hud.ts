@@ -4,6 +4,7 @@ import { appendElement,emptyMesh } from '../minecraft/Mesher';
 import { Inventory,filterItems } from './Inventory';
 import type { UIAssets,UITheme,InventoryItem } from './types';
 import {itemNames,t} from './Language';
+import {hotbarSlots,type ControlAction} from '../core/KeyBindings';
 
 // Native GUI pixels: 182 x 22 hotbar and 195 x 136 creative search inventory.
 export class Hud {
@@ -85,10 +86,13 @@ export class Hud {
   private get touch(){return document.body.classList.contains('touch-device');}
   show(focusSearch=true){this.open=true;this.overlay.hidden=false;document.body.classList.add('inventory-open');if(focusSearch)this.search.focus();this.drawCatalog();}
   hide(){this.open=false;this.overlay.hidden=true;document.body.classList.remove('inventory-open');this.inventory.cursor=null;this.drawCursor();this.tooltip.hidden=true;}
-  key(event:KeyboardEvent){
+  key(event:KeyboardEvent,actions:readonly ControlAction[]){
+    if(event.isComposing)return null;
     if(event.code==='Escape')return 'close';
-    if(event.code==='KeyE'&&event.target!==this.search)return 'close';
-    if(/^Digit[1-9]$/.test(event.code)&&event.target!==this.search){const slot=Number(event.code.slice(-1))-1;if(this.hovered){this.inventory.assign(this.hovered.id,slot);this.save();}this.select(slot);event.preventDefault();}
+    if(event.target===this.search)return null;
+    if(actions.includes('inventory'))return 'close';
+    const slot=hotbarSlots.findIndex(action=>actions.includes(action));
+    if(slot>=0){if(this.hovered){this.inventory.assign(this.hovered.id,slot);this.save();}this.select(slot);event.preventDefault();}
     return null;
   }
   private get maxRow(){return Math.max(0,Math.ceil(this.catalog.length/9)-5);}

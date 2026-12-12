@@ -4,22 +4,27 @@ import { Movement } from './Movement';
 import { PlayerModel } from './PlayerModel';
 import type { Vec3 } from '../minecraft/types';
 import type {TouchMotion} from './TouchInput';
+import {KeyBindings,type ControlAction} from './KeyBindings';
 
 export async function lockPointer(canvas:HTMLCanvasElement){try{await canvas.requestPointerLock({unadjustedMovement:true});}catch(error){if(error instanceof DOMException&&error.name==='NotSupportedError')await canvas.requestPointerLock();else throw error;}}
 
 export class Player {
   readonly keys=new Set<string>();readonly movement:Movement;readonly position;
   readonly viewModel=new Group();
+  private readonly bindings:KeyBindings;
   yaw=0;pitch=0;locked=false;perspective=0;motionEnabled=false;sensitivity=.002;fov=70;
   touchActive=false;touchAutoJump=true;
   readonly touch:TouchMotion={forward:0,strafe:0,jump:false,descend:false,sneak:false,sprint:false};
   get active(){return (this.locked||this.touchActive)&&(this.inputContext?.canControl()??true);}
-  get sneaking(){return this.active&&(this.keys.has('ShiftLeft')||this.keys.has('ShiftRight')||this.touch.sneak||(this.touch.descend&&!this.movement.swimming));}
+  get sneaking(){return this.active&&(this.bindings.held('sneak',this.keys)||this.touch.sneak||(this.touch.descend&&!this.movement.swimming));}
   private accumulator=0;private lastForward=-1000;private lastJump=-1000;private lastDescend=-1000;private sprintToggle=false;private jumpQueued=false;
   readonly look=new Vector3();readonly eye=new Vector3();private bob=0;
   private previous:Vec3=[0,80,0];
   private ignoreMouse=true;private mouseTime=0;
-  constructor(readonly camera:PerspectiveCamera,readonly model:PlayerModel,public collision:Collision,readonly canvas:HTMLCanvasElement,onLock:(locked:boolean)=>void,private readonly inputContext?:{canControl:()=>boolean;simulateInMenu:()=>boolean}) {
+  constructor(readonly camera:PerspectiveCamera,readonly model:PlayerModel,public collision:Collision,readonly canvas:HTMLCanvasElement,onLock:(locked:boolean)=>void,private readonly inputContext?:{
+    canControl:()=>boolean;simulateInMenu:()=>boolean;bindings?:KeyBindings;onInput?:(actions:readonly ControlAction[],pressed:boolean)=>void;
+  }) {
+    this.bindings=inputContext?.bindings??new KeyBindings();
     this.movement=new Movement(collision);this.position=this.movement.position;this.locked=document.pointerLockElement===canvas;camera.rotation.order='YXZ';
     camera.add(this.viewModel);this.viewModel.add(model.hand);model.hand.position.set(.64,-.6,-.72);model.hand.rotation.set(0,Math.PI/4,0);
     document.addEventListener('pointerlockchange',()=>{this.locked=document.pointerLockElement===canvas;this.ignoreMouse=true;this.mouseTime=performance.now();if(!this.locked){this.releaseInput();this.model.hand.visible=false;}onLock(this.locked);});
@@ -33,20 +38,32 @@ export class Player {
       this.turn(x*this.sensitivity,y*this.sensitivity);
     });
     window.addEventListener('keydown',event=>{
-      if(!this.locked||!this.active)return;
-      if(event.code==='Escape'){document.exitPointerLock?.();return;}
-      if(['KeyW','KeyA','KeyS','KeyD','Space','ControlLeft','ControlRight','ShiftLeft','ShiftRight','F5','KeyV','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.code))event.preventDefault();
-      if(!event.repeat){
-        const now=performance.now();
-        if(event.code==='F5'||event.code==='KeyV')this.perspective=(this.perspective+1)%3;
-        if(event.code==='KeyW'){if(now-this.lastForward<350)this.sprintToggle=true;this.lastForward=now;}
-        if(event.code==='Space')this.jumpPress(now);
-      }
-      this.keys.add(event.code);
+      if(!this.active||event.defaultPrevented||event.isComposing)return;
+      if(event.code==='Escape'){if(this.locked)document.exitPointerLock?.();return;}
+      if(this.pressInput(event.code,event.repeat))event.preventDefault();
     });
-    window.addEventListener('keyup',event=>{this.keys.delete(event.code);if(event.code==='KeyW')this.sprintToggle=false;});
+    window.addEventListener('keyup',event=>this.releaseKey(event.code));
     window.addEventListener('blur',()=>{this.releaseInput();if(this.locked)document.exitPointerLock?.();});
     document.addEventListener('visibilitychange',()=>{if(document.hidden){this.releaseInput();if(this.locked)document.exitPointerLock?.();}});
+  }
+  pressInput(input:string,repeat=false){
+    const actions=this.bindings.actions(input);
+    if(!this.active||!actions.length)return false;
+    if(repeat||this.keys.has(input))return true;
+    const forward=actions.includes('forward')&&!this.bindings.held('forward',this.keys);
+    this.keys.add(input);
+    const now=performance.now();
+    if(forward){if(now-this.lastForward<350)this.sprintToggle=true;this.lastForward=now;}
+    if(actions.includes('jump'))this.jumpPress(now);
+    if(actions.includes('perspective'))this.perspective=(this.perspective+1)%3;
+    this.inputContext?.onInput?.(actions,true);
+    return true;
+  }
+  releaseKey(input:string){
+    if(!this.keys.delete(input))return;
+    const actions=this.bindings.actions(input);
+    if(actions.includes('forward')&&!this.bindings.held('forward',this.keys))this.sprintToggle=false;
+    this.inputContext?.onInput?.(actions,false);
   }
   releaseInput(stopMovement=!this.inputContext?.simulateInMenu()){
     this.keys.clear();
@@ -62,11 +79,11 @@ export class Player {
   update(dt:number) {
     if(dt===0){this.previous=[...this.position];this.model.resetPose(this.yaw,this.pitch);}
     const active=this.active,touching=active&&this.touchActive;
-    const forward=active?Math.max(-1,Math.min(1,this.touch.forward+Number(this.keys.has('KeyW')||this.keys.has('ArrowUp'))-Number(this.keys.has('KeyS')||this.keys.has('ArrowDown')))):0;
-    const strafe=active?Math.max(-1,Math.min(1,this.touch.strafe+Number(this.keys.has('KeyD')||this.keys.has('ArrowRight'))-Number(this.keys.has('KeyA')||this.keys.has('ArrowLeft')))):0;
-    const sprint=active&&(this.touch.sprint||this.sprintToggle||this.keys.has('ControlLeft')||this.keys.has('ControlRight')),sneak=this.sneaking;
+    const forward=active?Math.max(-1,Math.min(1,this.touch.forward+Number(this.bindings.held('forward',this.keys))-Number(this.bindings.held('back',this.keys)))):0;
+    const strafe=active?Math.max(-1,Math.min(1,this.touch.strafe+Number(this.bindings.held('right',this.keys))-Number(this.bindings.held('left',this.keys)))):0;
+    const sprint=active&&(this.touch.sprint||this.sprintToggle||this.bindings.held('sprint',this.keys)),sneak=this.sneaking;
     this.accumulator+=dt;
-    while(this.accumulator+1e-10>=.05){this.previous=[...this.position];this.movement.tick(forward,strafe,this.yaw,active&&(this.jumpQueued||this.touch.jump||this.keys.has('Space')),sprint,sneak,touching&&this.touchAutoJump,touching&&this.touch.descend);this.model.tick(this.yaw,this.pitch,this.position[0]-this.previous[0],this.position[2]-this.previous[2]);this.jumpQueued=false;this.accumulator=Math.max(0,this.accumulator-.05);}
+    while(this.accumulator+1e-10>=.05){this.previous=[...this.position];this.movement.tick(forward,strafe,this.yaw,active&&(this.jumpQueued||this.touch.jump||this.bindings.held('jump',this.keys)),sprint,sneak,touching&&this.touchAutoJump,touching&&this.touch.descend);this.model.tick(this.yaw,this.pitch,this.position[0]-this.previous[0],this.position[2]-this.previous[2]);this.jumpQueued=false;this.accumulator=Math.max(0,this.accumulator-.05);}
     const rendered=this.position.map((n,i)=>this.previous[i]+(n-this.previous[i])*this.accumulator/.05) as Vec3;
     const speed=Math.hypot(this.position[0]-this.previous[0],this.position[2]-this.previous[2])*20;
     this.model.update(dt,this.yaw,this.pitch,sneak,this.movement.flying,this.accumulator/.05);

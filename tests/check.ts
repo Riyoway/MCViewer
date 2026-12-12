@@ -342,7 +342,10 @@ mouse(900,500);assert.equal(inputPlayer.yaw,0,'Ignore pointer-lock entry warp');
 inputPlayer.model.swing();inputPlayer.model.update(.075,0,0);assert(inputPlayer.model.hand.position.x<.64,'Interaction swing moves the arm toward the crosshair even with bobbing off');inputPlayer.model.update(.3,0,0);assert.deepEqual(inputPlayer.model.hand.position.toArray(),[.64,-.6,-.72],'The native six-tick swing returns to rest');
 collision.loaded=()=>true;inputPlayer.position.splice(0,3,0,0,4);inputPlayer.update(0);inputPlayer.keys.add('KeyW');
 for(let i=0;i<20;i++){inputPlayer.update(.05);assert(inputPlayer.camera.rotation.z===0);assert.equal(inputPlayer.camera.position.y,inputPlayer.eye.y,'Walking has no camera bob');assert.equal(inputPlayer.model.hand.position.y,-.6,'Walking has no hand bob');}inputPlayer.stop();
-const press=(code:string)=>inputWindow.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{code,repeat:false}));
+const press=(code:string)=>{
+  inputWindow.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{code,repeat:false}));
+  inputWindow.dispatchEvent(Object.assign(new Event('keyup'),{code}));
+};
 press('Space');press('Space');assert(inputPlayer.movement.flying);
 press('Space');assert(inputPlayer.movement.flying,'The next press after a double tap can ascend without cancelling flight');
 press('Space');assert.equal(inputPlayer.movement.flying,false);

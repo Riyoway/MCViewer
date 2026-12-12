@@ -4,6 +4,7 @@ import {Vector3,Fog} from 'three';
 import {Voxels,encodeColumn,decodeColumn} from '../src/minecraft/Voxels.ts';
 import {Collision} from '../src/core/Collision.ts';
 import {Movement} from '../src/core/Movement.ts';
+import {KeyBindings} from '../src/core/KeyBindings.ts';
 import {consoleGammaExponent} from '../src/core/ConsoleGamma.ts';
 import {Sky} from '../src/world/Sky.ts';
 import {Clouds,cloudGeometry,cloudTint} from '../src/world/Clouds.ts';
@@ -59,4 +60,19 @@ assert.equal(clouds.depth.material.colorWrite,false);assert.equal(clouds.depth.m
 clouds.update(cloudEye,1,6000,true,false,0,0);assert.equal(clouds.root.visible,false);
 
 for(const geometry of [cloudCell,wrappedCloud,adjacentCloud,clouds.color.geometry])geometry.dispose();
+const bindings=new KeyBindings({forward:'KeyI',pick:null,attack:'Escape',invalid:'KeyA'});
+assert.deepEqual(bindings.codes('forward'),['KeyI']);
+assert.deepEqual(bindings.codes('attack'),['Mouse0'],'A saved Escape binding cannot disable the menu key');
+assert.equal(bindings.actions('ArrowUp').length,0,'Remapping replaces the full default assignment');
+assert.equal(bindings.actions('Mouse1').length,0,'A saved unbound action stays unbound');
+bindings.bind('jump','KeyI');
+assert.deepEqual(bindings.actions('KeyI'),['forward','jump'],'Shared inputs dispatch all assigned actions');
+assert(bindings.held('jump',new Set(['KeyI'])));
+assert.deepEqual(JSON.parse(JSON.stringify(bindings)),{forward:'KeyI',jump:'KeyI',pick:null});
+bindings.reset('forward');
+assert.deepEqual(bindings.actions('ArrowUp'),['forward'],'Restoring a row restores its default alternatives');
+assert.deepEqual(bindings.actions('KeyI'),['jump']);
+bindings.reset();
+assert.deepEqual(bindings.actions('Mouse1'),['pick']);
+assert.deepEqual(JSON.parse(JSON.stringify(bindings)),{});
 console.log('Core checks passed: jumping, sprinting, stepping, flight, collision, voxel/light roundtrips, palette formats, gamma, skies and cloud/glass render order.');
