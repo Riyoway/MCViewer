@@ -102,12 +102,30 @@ async function exercise(browser,touch){
   });
   assert(clips.every(([channels,duration])=>channels===2&&duration>1)&&clips[1][1]>3);
   await capture('after');
-  await pause();await activate('#change-map');await activate('#home-worlds');
+  await pause();
+  // Simulate a pre-fix save with a piece suspended five blocks above the
+  // crater. The player should not have to reset the rest of the world.
+  await page.evaluate(()=>{
+    const {fragments,camera}=mcViewer,store=fragments.resting;
+    const pieces=store.lift(camera.position.clone().set(8,10,8),24);
+    pieces[0].center.set(8.25,15,8.25);
+    store.deposit(pieces);
+  });
+  await activate('#change-map');await activate('#home-worlds');
   await activate('#maps [role=option]');
   assert(await page.isChecked('#destruction-mode'));
   await activate('#enter');await ready();
   assert.deepEqual(await page.evaluate(()=>[mcViewer.destruction.radius,mcViewer.world.edits.cells.size,mcViewer.world.edits.scorches.length]),[6,result.cells,1]);
+  await page.waitForFunction(()=>mcViewer.fragments.stats.drawn>0&&!mcViewer.fragments.stats.active);
   assert.equal(await page.evaluate(()=>mcViewer.fragments.stats.settled),result.near.settled,'reload restores the rubble');
+  const repaired=await page.evaluate(()=>{
+    const {fragments,camera}=mcViewer,store=fragments.resting;
+    const pieces=store.lift(camera.position.clone().set(8,10,8),24);
+    const piece=pieces.find(p=>p.center.x===8.25&&p.center.z===8.25);
+    store.deposit(pieces);
+    return piece?.center.y;
+  });
+  assert(repaired>=10&&repaired<10.5,'unsupported saved debris fell to the crater floor');
   await pause();await activate('#reset-map');await activate('#confirm-reset');await ready();
   assert.deepEqual(await page.evaluate(()=>[mcViewer.world.edits.cells.size,mcViewer.world.edits.scorches.length]),[0,0]);
   assert.equal(await page.evaluate(()=>mcViewer.fragments.stats.settled),0);

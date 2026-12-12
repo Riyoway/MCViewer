@@ -2,6 +2,7 @@ import {Quaternion,Vector3,Group,type MeshBasicMaterial} from 'three';
 import type {World} from '../minecraft/WorldLoader';
 import {readRubble,writeRubble,type RubbleSection} from '../viewer/RubbleStore';
 import {FragmentMesh,type Shard} from './FragmentMesh';
+import type {Vec3} from '../minecraft/types';
 
 // Positions relative to a 16-block section preserve precision at distant
 // coordinates. Only the packed form (66 bytes per piece) survives at distance.
@@ -11,6 +12,22 @@ function section(p:Vector3){return [Math.floor(p.x/16),Math.floor(p.y/16),Math.f
 function origin(key:string){
   const [x,y,z]=key.split(',').map(Number);
   return new Vector3(x*16,y*16,z*16);
+}
+
+// Test the actual underside after rotation. A neighbouring ledge can touch
+// the moving collision box without supporting the shard's centre of mass.
+const corner=new Vector3();
+export function bottomOffset(p:Shard){
+  let bottom=0;
+  for(const v of p.vertices)bottom=Math.min(bottom,corner.copy(v).applyQuaternion(p.rotation).y);
+  return bottom;
+}
+export function supported(world:World,p:Shard){
+  const {x,y,z}=p.center;
+  const bottom=y+bottomOffset(p);
+  // Allow the contact gap and rounding of packed positions/rotations.
+  const floor=world.particleCollision(x,bottom+.003,z);
+  return floor!==null&&Math.abs(bottom-floor)<=.003;
 }
 export function packShard(piece:Shard,base:Vector3,data:Int16Array,i:number){
   const p=piece.center,q=piece.rotation;
@@ -31,6 +48,7 @@ export function unpackShard(data:Int16Array,i:number,base:Vector3):Shard{
 interface Page extends RubbleSection {base:Vector3;batch?:FragmentMesh}
 export class Rubble {
   private pages=new Map<string,Page>();
+  private changed=new Set<string>();
   private wasEditing=false;
   private dirty=new Set<string>();
   private timer?:ReturnType<typeof setTimeout>;
@@ -38,6 +56,13 @@ export class Rubble {
   constructor(private world:World,private root:Group,private material:MeshBasicMaterial,private persistent:boolean){}
   get count(){let n=0;for(const page of this.pages.values())n+=page.data.length/shardWords;return n;}
   get drawn(){let n=0;for(const page of this.pages.values())if(page.batch)n+=page.data.length/shardWords;return n;}
+  invalidate(positions:readonly Vec3[]){
+    for(const [x,y,z] of positions){
+      this.changed.add(`${x>>4},${y>>4},${z>>4}`);
+      // A tall fence or a floor on the last row can support the next section.
+      if((y&15)>=14)this.changed.add(`${x>>4},${(y>>4)+1},${z>>4}`);
+    }
+  }
   async restore(){
     if(!this.persistent||!this.world.edits.scorches.length)return;
     try{
@@ -92,6 +117,7 @@ export class Rubble {
     return lifted;
   }
   update(eye:Vector3){
+    const falling:Shard[]=[];
     const editing=this.world.stats.editing,relight=this.wasEditing&&!editing;
     this.wasEditing=editing;
     for(const page of this.pages.values()){
@@ -101,14 +127,29 @@ export class Rubble {
       const nearby=dx*dx+dy*dy+dz*dz<=range*range&&this.world.collision.loaded(base.x,base.z);
       if(!nearby&&page.batch){page.batch.dispose();page.batch=undefined;}
       if(relight)page.batch?.relight(this.world);
-      if(nearby&&!page.batch){
+      // Validate restored sections before drawing, and revisit only sections
+      // whose terrain changed. Distant sections wait until they become visible.
+      if(nearby&&(!page.batch||this.changed.has(page.key))){
         const pieces:Shard[]=[];
-        for(let i=0;i<data.length;i+=shardWords)if(this.world.assets.manifest.blocks[data[i+7]&65535])pieces.push(unpackShard(data,i,base));
-        if(!pieces.length)continue;
-        page.batch=new FragmentMesh(pieces,this.material,this.world,false);
-        this.root.add(page.batch.mesh);
+        let write=0;
+        for(let i=0;i<data.length;i+=shardWords){
+          const p=unpackShard(data,i,base);
+          if(!this.world.assets.manifest.blocks[p.id])continue;
+          if(!supported(this.world,p)){falling.push(p);continue;}
+          if(write!==i)data.copyWithin(write,i,i+shardWords);
+          write+=shardWords;
+          pieces.push(p);
+        }
+        if(write<data.length)this.replace(page.key,data.slice(0,write));
+        const current=this.pages.get(page.key);
+        if(current&&!current.batch){
+          current.batch=new FragmentMesh(pieces,this.material,this.world,false);
+          this.root.add(current.batch.mesh);
+        }
       }
     }
+    this.changed.clear();
+    return falling;
   }
   flush(){
     clearTimeout(this.timer);this.timer=undefined;

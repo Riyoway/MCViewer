@@ -23,6 +23,7 @@ async function readCompressed(file:string,signal:AbortSignal) {
 }
 export class World {
   readonly root=new Group();readonly voxels=new Voxels();readonly lights=new Voxels();readonly collision:Collision;readonly data:WorldManifest;
+  readonly blockChanges=new Set<(positions:readonly Vec3[])=>void>();
   private loaded=new Map<string,Column>();private pending=new Map<string,Promise<void>>();
   private columns=new Map<string,WorldManifest['chunks'][number]>();private center:Vec3=[0,0,0];private disposed=false;
   private controller=new AbortController();
@@ -161,6 +162,7 @@ export class World {
     const stacks=new Map<string,Vec3>();
     for(const p of positions)stacks.set(`${p[0]},${p[2]}`,p);
     for(const p of stacks.values())this.refreshSurface(p);
+    for(const listener of this.blockChanges)listener(positions);
     this.revision++;this.refreshLighting(positions);this.pumpEdits();
   }
   private change(changes:BlockChange[],neighbors=true){const positions:Vec3[]=[];for(const change of changes)if(this.setBlock(change))positions.push(change.position);if(!positions.length)return false;

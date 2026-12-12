@@ -895,7 +895,7 @@ async function init() {
       if(advancing)player.update(dt);
       if(player.active)controls.update(dt);
       if(advancing)destruction?.update(dt,camera);
-      if(!destruction)fragments?.update(0,camera.position);
+      if(!destruction)fragments?.update(advancing?dt:0,camera.position);
       if(destruction)peerHeld?.setReloading(destruction.peerReloading);
       presence?.broadcastLocal(player,{crouching:player.sneaking&&!player.movement.flying,swingCount:model.swingCount,heldItem:selectedItem?.id??null});
       presence?.update(dt);

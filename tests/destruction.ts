@@ -160,4 +160,52 @@ const near=fragments.resting.lift(new Vector3(),4);
 assert(near.length>0&&near.length<count*.75,'the blast scatters material well beyond the crater');
 assert.equal(fragments.stats.settled+near.length,count);
 fragments.dispose();field.dispose();
-console.log('Destruction passed: swept hits, fracture volume, batch sync, persistent rubble, culling, scorch marks and reset.');
+
+// Repeat the impact before the preceding burst finishes. A temporarily
+// resting piece in a live batch must fall when the next blast removes its floor.
+const deep=new World({...fixture,manifest:{...fixture.manifest,worlds:{test:{
+  theme:'vanilla',chunks:[{origin:[0,0,0]}],bounds:{min:[-36,-32,-36],max:[36,32,36]},
+}}}} as unknown as AssetManager,'test');
+deep.collision.loaded=()=>true;
+deep.voxels.fill([-36,-28,-36],[36,0,36],1);
+const rubble=new Fragments(deep,false);
+const tick=(frames:number)=>{for(let i=0;i<frames;i++)rubble.update(1/60,eye);};
+let emitted=0;
+for(const seed of [33,34,35,36]){
+  const target=deep.target([.5,eye.y,.5],[0,-1,0])!;
+  const broken=deep.explode(target,4);
+  emitted+=broken.reduce((n,cell)=>n+fracture(cell,target.point,randomStream(seed)).length,0);
+  rubble.spawn(broken,target,4,randomStream(seed));
+  eye.y=target.point[1]-2;
+  tick(seed===33||seed===36?240:40);
+}
+assert.equal(rubble.stats.active,0);
+const landed=rubble.resting.lift(eye,96);
+assert.equal(landed.length,emitted,'every piece still exists after successive blasts');
+for(const p of landed){
+  const {x,y,z}=p.center;
+  const heights=p.vertices.map(v=>y+v.clone().applyQuaternion(p.rotation).y);
+  const bottom=Math.min(...heights);
+  const support=deep.particleCollision(x,bottom+.003,z);
+  assert(support!==null&&Math.abs(bottom-support)<.003,'settled debris has solid ground at its centre');
+  assert(heights.filter(h=>h-bottom<.001).length>=3,'a face rests on the ground');
+}
+
+// The centre column contains a partial block above an intact lower floor.
+// Test a support change across a section boundary and a stale saved position.
+deep.voxels.set(8,15,8,1);deep.voxels.set(8,9,8,3);
+const sample=landed[0],height=-Math.min(...sample.vertices.map(v=>v.clone().applyQuaternion(sample.rotation).y));
+sample.center.set(8.5,16+height,8.5);eye.set(8,16,8);
+rubble.resting.deposit([sample]);tick(1);
+assert.equal(rubble.stats.drawn,1);
+assert(deep.applyRemote([{position:[8,15,8],id:0}]));
+tick(1);assert.equal(rubble.stats.active,1,'a remote edit wakes rubble above the deleted block');
+tick(90);
+const onSlab=rubble.resting.lift(new Vector3(8.5,9.5,8.5),.6);
+assert.equal(onSlab.length,1);
+assert(Math.abs(onSlab[0].center.y-height-9.5)<.003);
+sample.center.y=14;
+rubble.resting.deposit([sample]);tick(90);
+assert.equal(rubble.resting.lift(new Vector3(8.5,9.5,8.5),.6).length,1,'old floating debris settles on load');
+rubble.dispose();deep.dispose();
+console.log('Destruction passed: swept hits, fracture volume, batch sync, terrain support, persistent rubble, culling, scorch marks and reset.');
