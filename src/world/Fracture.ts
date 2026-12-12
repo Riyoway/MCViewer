@@ -1,14 +1,13 @@
-import {BufferAttribute,BufferGeometry,DynamicDrawUsage,Mesh,MeshBasicMaterial,Quaternion,Vector3} from 'three';
-import type {AssetManager} from '../core/AssetManager';
-import type {Collision} from '../core/Collision';
+import {Group,Quaternion,Vector3} from 'three';
+import type {World} from '../minecraft/WorldLoader';
+import {fragmentMaterial,FragmentMesh,type Shard} from './FragmentMesh';
+import {Rubble} from './Rubble';
 import {directions} from '../minecraft/BlockState';
 import type {BlastCell} from '../minecraft/Blast';
-import {faceCorners} from '../minecraft/Mesher';
 import type {BlockHit} from '../minecraft/Target';
 import type {Vec3} from '../minecraft/types';
 
 const corners=Array.from({length:8},(_,i):Vec3=>[i&1,i>>1&1,i>>2&1]);
-const faces=Array.from({length:6},(_,i)=>faceCorners([0,0,0],[1,1,1],i).map(([x,y,z])=>x+2*y+4*z));
 
 // Partition the box with shared oblique planes. Both sides use exactly the
 // same cut, so the pieces fit together and cover the original material once.
@@ -40,125 +39,143 @@ export function fracture(cell:BlastCell,point:Vec3,random:()=>number){
   return shards;
 }
 
-interface Fragment {
-  vertices:Vector3[];center:Vector3;velocity:Vector3;rotation:Quaternion;axis:Vector3;
-  uv:number[];tint:number[];spin:number;age:number;life:number;radius:number;resting:boolean;
+interface Fragment extends Shard {
+  velocity:Vector3;axis:Vector3;spin:number;radius:number;resting:boolean;
 }
-const capacity=320,burstLimit=144,fragmentScale=.45;
-const dynamic=(size:number)=>new BufferAttribute(new Float32Array(capacity*24*size),size).setUsage(DynamicDrawUsage);
+interface Burst {origin:Vector3;pieces:Fragment[];age:number;batch:FragmentMesh}
+const fragmentScale=.45,physicsHz=60;
 
 export class Fragments {
-  private positions=dynamic(3);
-  private colors=dynamic(3);
-  private uvs=dynamic(2);
-  private pieces:Fragment[]=[];
+  readonly root=new Group();
+  readonly resting:Rubble;
+  private bursts:Burst[]=[];
   private rotation=new Quaternion();
-  private transformed=corners.map(()=>new Vector3());
-  private normal=new Vector3();
-  private edge=new Vector3();
-  readonly mesh:Mesh<BufferGeometry,MeshBasicMaterial>;
-  constructor(private assets:AssetManager){
-    const geometry=new BufferGeometry();
-    geometry.setAttribute('position',this.positions);
-    geometry.setAttribute('color',this.colors);
-    geometry.setAttribute('uv',this.uvs);
-    const indices:number[]=[];
-    for(let i=0;i<capacity*24;i+=4)indices.push(i,i+1,i+2,i,i+2,i+3);
-    geometry.setIndex(indices);
-    this.mesh=new Mesh(geometry,new MeshBasicMaterial({map:assets.opaque.map,vertexColors:true,alphaTest:.12}));
-    this.mesh.frustumCulled=false;
-    this.mesh.visible=false;
-    this.mesh.name='Fractured blocks';
+  private vector=new Vector3();
+  private material;
+  constructor(private world:World,persistent:boolean){
+    this.material=fragmentMaterial(world.assets);
+    this.resting=new Rubble(world,this.root,this.material,persistent);
+    world.root.add(this.root);
   }
-  spawn(cells:BlastCell[],hit:BlockHit,random:()=>number){
-    const {atlas,blocks}=this.assets.manifest,columns=Math.floor(atlas.size/atlas.cell);
+  get stats(){
+    return {active:this.bursts.reduce((n,b)=>n+b.pieces.length,0),settled:this.resting.count,drawn:this.resting.drawn};
+  }
+  spawn(cells:BlastCell[],hit:BlockHit,radius:number,random:()=>number){
     const normal=new Vector3(...directions[hit.face]),origin=new Vector3(...hit.point);
-    // Distribute the budget across the exposed crater, including its rim.
-    const candidates=cells.filter(cell=>blocks[cell.id].solid).map(cell=>{
-      const depth=new Vector3(...cell.position).addScalar(.5).sub(origin).dot(normal);
-      return {cell,rank:random()+cell.strength*.35+Math.min(0,depth)*.23};
-    }).sort((a,b)=>b.rank-a.rank);
-    let emitted=0;
-    for(const {cell} of candidates){
-      if(emitted>=burstLimit)break;
-      const block=blocks[cell.id];
-      if(cell.box.to.some((n,i)=>n-cell.box.from[i]<.05))continue;
+    const pieces:Fragment[]=[];
+    const kick=(p:Shard,strength:number)=>{
+      const velocity=p.center.clone().sub(origin);
+      velocity.addScaledVector(normal,-velocity.dot(normal));
+      velocity.add(this.vector.set(random()-.5,random()-.5,random()-.5).multiplyScalar(radius*.57));
+      velocity.normalize().multiplyScalar((4+random()*8)*(1+radius*.048));
+      velocity.addScaledVector(normal,3+strength*7+random()*4);
+      velocity.y+=2.5+random()*4;
+      const axis=new Vector3(random()-.5,random()-.5,random()-.5).normalize();
+      const size=Math.max(...p.vertices.map(v=>v.length()))*.59;
+      pieces.push({...p,velocity,axis,spin:4+random()*10,radius:size,resting:false});
+    };
+    for(const cell of cells){
+      const block=this.world.assets.manifest.blocks[cell.id];
+      if(!block.solid||cell.box.to.some((n,i)=>n-cell.box.from[i]<.05))continue;
       for(const shape of fracture(cell,hit.point,random)){
         const local=new Vector3();
-        for(const p of shape)local.add(this.normal.set(...p));
+        for(const p of shape)local.add(this.vector.set(...p));
         local.multiplyScalar(1/8);
+        const vertices=shape.map(v=>new Vector3(...v).sub(local).multiplyScalar(fragmentScale));
         const center=new Vector3(...cell.position).add(local);
-        const vertices=shape.map(v=>new Vector3(...v).sub(local));
-        const velocity=center.clone().sub(origin);
-        // Sliding along the struck face sends rubble back through the opening.
-        velocity.addScaledVector(normal,-velocity.dot(normal)).normalize().multiplyScalar(2+random()*4);
-        velocity.addScaledVector(normal,3+cell.strength*7+random()*3);
-        velocity.y+=2+random()*3;
-        const uv:number[]=[],tint:number[]=[];
-        for(const [side,face] of faces.entries()){
-          const tile=atlas.tiles[(block.cube?block.tiles[side]:block.particle)??block.tiles[0]]??atlas.tiles[0];
-          const [w,h]=tile.size??[atlas.pixels-1,atlas.pixels-1];
-          const x=(tile.start%columns+.5)*atlas.cell,y=(Math.floor(tile.start/columns)+.5)*atlas.cell;
-          const color=block.tinted[side]?block.tint:[1,1,1];
-          tint.push(...color);
-          for(const index of face){
-            const p=shape[index],u=side<2?p[2]:p[0],v=side===2||side===3?p[2]:p[1];
-            uv.push((x+((side===0||side===5?1-u:u)-.5)*w)/atlas.size,1-(y+(.5-v)*h)/atlas.size);
-          }
-        }
-        const axis=new Vector3(random()-.5,random()-.5,random()-.5).normalize();
-        const radius=Math.max(...vertices.map(v=>v.length()))*fragmentScale*.58;
-        this.pieces.push({vertices,uv,tint,center,velocity,axis,radius,rotation:new Quaternion(),spin:4+random()*9,age:0,life:2.1+random()*1.3,resting:false});
-        emitted++;
+        const soot=Math.min(1,.58+cell.strength*.35+random()*.16);
+        kick({vertices,center,rotation:new Quaternion(),id:cell.id,soot},cell.strength);
       }
     }
-    if(this.pieces.length>capacity)this.pieces.splice(0,this.pieces.length-capacity);
+    for(const p of this.resting.lift(origin,radius+1))kick(p,.45);
+    if(!pieces.length)return;
+    const batch=new FragmentMesh(pieces,this.material,this.world,true);
+    this.root.add(batch.mesh);
+    this.bursts.push({origin,pieces,age:0,batch});
   }
-  private step(p:Fragment,dt:number,collision:Collision){
-    if(p.resting)return;
-    const v=p.velocity,r=p.radius;
+  private land(p:Fragment,floor:number){
+    let bottom=0;
+    for(const v of p.vertices)bottom=Math.min(bottom,this.vector.copy(v).applyQuaternion(p.rotation).y);
+    p.center.y=floor-bottom+.001;
+    p.resting=true;
+  }
+  private step(p:Fragment,dt:number){
+    const v=p.velocity,r=p.radius,c=p.center;
     v.y-=23*dt;
-    const desired:Vec3=[v.x*dt,v.y*dt,v.z*dt];
-    const move=collision.particleMove([p.center.x,p.center.y-r,p.center.z],desired,r);
-    p.center.x+=move[0];p.center.y+=move[1];p.center.z+=move[2];
-    for(let i=0;i<3;i++)if(Math.abs(desired[i]-move[i])>1e-6){
-      v.setComponent(i,-v.getComponent(i)*.32);
-      v.multiplyScalar(.73);p.spin*=.6;
-      if(i===1&&desired[i]<0&&v.lengthSq()<.55)p.resting=true;
+    const dx=v.x*dt,dy=v.y*dt,dz=v.z*dt;
+    const x=c.x+dx,y=c.y+dy,z=c.z+dz;
+    // Most flight is through empty space. Only run box clipping on approach
+    // to a surface. Substeps are shorter than a block even on a slow frame.
+    const voxels=this.world.voxels;
+    let contact=false;
+    for(let Y=Math.floor(y-r);Y<=y+r&&!contact;Y++)for(let Z=Math.floor(z-r);Z<=z+r&&!contact;Z++)
+      for(let X=Math.floor(x-r);X<=x+r;X++)if(voxels.get(X,Y,Z)){contact=true;break;}
+    if(!contact){
+      c.set(x,y,z);
+    }else{
+      const desired:Vec3=[dx,dy,dz];
+      const move=this.world.collision.particleMove([c.x,c.y-r,c.z],desired,r);
+      c.x+=move[0];c.y+=move[1];c.z+=move[2];
+      for(let i=0;i<3;i++)if(Math.abs(desired[i]-move[i])>1e-6){
+        v.setComponent(i,-v.getComponent(i)*.31);
+        v.multiplyScalar(.67);p.spin*=.57;
+        if(i===1&&dy<0&&v.lengthSq()<.7){this.land(p,c.y-r);return;}
+      }
     }
     p.rotation.premultiply(this.rotation.setFromAxisAngle(p.axis,p.spin*dt));
   }
-  update(dt:number,collision:Collision){
-    let n=0;
-    const steps=Math.ceil(dt*60);
-    for(const p of this.pieces){
-      p.age+=dt;
-      if(p.age>=p.life)continue;
-      this.pieces[n]=p;
-      for(let i=0;i<steps;i++)this.step(p,dt/steps,collision);
-      const scale=fragmentScale*Math.min(1,(p.life-p.age)*3);
-      const flash=Math.max(0,1-p.age*2.4)**2;
-      for(let i=0;i<8;i++)this.transformed[i].copy(p.vertices[i]).applyQuaternion(p.rotation).multiplyScalar(scale).add(p.center);
-      this.uvs.set(p.uv,n*48);
-      for(let i=0;i<6;i++){
-        const face=faces[i],a=this.transformed[face[0]];
-        this.normal.subVectors(this.transformed[face[1]],a).cross(this.edge.subVectors(this.transformed[face[3]],a)).normalize();
-        const shade=(.58+.33*this.normal.y+.11*this.normal.x)*(.12+this.assets.daylight.value*.88);
-        for(let j=0;j<4;j++){
-          const index=n*24+i*4+j,v=this.transformed[face[j]];
-          this.positions.setXYZ(index,v.x,v.y,v.z);
-          this.colors.setXYZ(index,p.tint[i*3]*shade+flash*3,p.tint[i*3+1]*shade+flash,p.tint[i*3+2]*shade+flash*.2);
-        }
+  update(dt:number,eye:Vector3){
+    const minY=this.world.data.bounds.min[1]-2;
+    for(let i=this.bursts.length-1;i>=0;i--){
+      const b=this.bursts[i];
+      if(b.origin.distanceToSquared(eye)>96**2){
+        this.drop(b);this.bursts.splice(i,1);
+        continue;
       }
-      n++;
+      const previous=Math.floor(b.age*physicsHz+1e-6);
+      b.age+=Math.min(.1,dt);
+      const steps=Math.floor(b.age*physicsHz+1e-6)-previous;
+      if(!steps)continue;
+      const flash=Math.max(0,1-b.age/.34)**2;
+      let moving=false;
+      for(let j=0;j<b.pieces.length;j++){
+        const p=b.pieces[j];
+        if(p.center.y<minY)continue;
+        for(let k=0;k<steps&&!p.resting;k++)this.step(p,1/physicsHz);
+        if(!p.resting)moving=true;
+        b.batch.pose(j,p,this.world,flash);
+      }
+      if(!moving){
+        this.resting.deposit(b.pieces.filter(p=>p.resting));
+        b.batch.dispose();this.bursts.splice(i,1);
+      }else b.batch.upload();
     }
-    this.pieces.length=n;
-    this.mesh.visible=n>0;
-    if(!n)return;
-    this.mesh.geometry.setDrawRange(0,n*36);
-    for(const attr of [this.positions,this.colors,this.uvs]){
-      attr.clearUpdateRanges();attr.addUpdateRange(0,n*24*attr.itemSize);attr.needsUpdate=true;
-    }
+    this.resting.update(eye);
   }
-  dispose(){this.mesh.geometry.dispose();this.mesh.material.dispose();}
+  // Finish distant bursts and midair saves while the supporting terrain is
+  // still resident. No physics state has to be kept for an unloaded region.
+  private drop(b:Burst){
+    for(const p of b.pieces){
+      if(p.resting)continue;
+      const {x,y,z}=p.center;
+      if(!this.world.collision.loaded(x,z))continue;
+      for(let level=Math.floor(y);level>=this.world.data.bounds.min[1];level--){
+        const floor=this.world.particleCollision(x,level,z);
+        if(floor!==null&&floor<=y+p.radius){this.land(p,floor);break;}
+      }
+    }
+    this.resting.deposit(b.pieces.filter(p=>p.resting));
+    b.batch.dispose();
+  }
+  flush(){
+    for(const b of this.bursts)this.drop(b);
+    this.bursts.length=0;
+    this.resting.flush();
+  }
+  dispose(){
+    this.flush();
+    this.resting.dispose();
+    this.material.dispose();
+    this.root.removeFromParent();
+  }
 }

@@ -6,10 +6,11 @@ import {BufferGeometry,Color,Float32BufferAttribute,Vector3} from 'three';
 const graphite=0x292e35,black=0x15181c,steel=0x555e66,edge=0x879397;
 const green=0x757e42,olive=0x535e34,gold=0xffb723,red=0xef432e,ivory=0xfff0cf;
 type Ring=[number,number,number];
+export const rocketCenter=19/32;
 const rocket:Ring[]=[
   [-26,0,red],[-25.2,.7,red],[-23.4,1.8,red],[-20.8,3,red],[-18.5,3.54,red],
   [-17.8,3.64,ivory],[-17.55,3.65,red],[-16.5,3.65,ivory],[-15.6,3.62,red],
-  [-14.2,3.05,0xbc3023],[-13.3,2.7,graphite],[-12.3,2.7,black],[-12.3,0,gold],
+  [-14.2,3.05,red],[-13.3,2.7,ivory],[-12.3,2.7,red],[-12.3,1.35,0xb32617],[-12.3,0,gold],
 ];
 const body:Ring[]=[
   [-10.8,0,black],[-10.8,3.2,black],[-12.4,3.28,black],[-13,3.36,steel],[-13,4.25,graphite],[-12.7,4.55,edge],
@@ -58,7 +59,7 @@ export function launcherGeometry(flying=false){
   const finish=()=>geometry.setAttribute('position',new Float32BufferAttribute(vertices,3))
     .setAttribute('color',new Float32BufferAttribute(colors,3)).scale(1/32,1/32,1/32);
   revolve(rocket);
-  if(flying)return finish().translate(0,0,19/32);
+  if(flying)return finish().translate(0,0,rocketCenter);
   geometry.userData.rocketVertices=vertices.length/3;
   revolve(body);
   // Extrude the angular trim in the YZ plane, with clipped outer corners.

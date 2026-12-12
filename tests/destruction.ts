@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {Vector3} from 'three';
+import {Vector3,Quaternion} from 'three';
 import {launcherGeometry} from '../src/core/Launcher.ts';
 import {advanceRocket,blastCells,blastRadius,defaultBlastRadius,maxBlastRadius,maxScorches,type Rocket} from '../src/minecraft/Blast.ts';
 import {EditStore} from '../src/minecraft/EditStore.ts';
@@ -10,10 +10,11 @@ import type {Block,Vec3} from '../src/minecraft/types.ts';
 import type {BlockHit} from '../src/minecraft/Target.ts';
 import type {AssetManager} from '../src/core/AssetManager.ts';
 import {randomStream} from '../src/world/BlastCloud.ts';
-import {fracture} from '../src/world/Fracture.ts';
+import {fracture,Fragments} from '../src/world/Fracture.ts';
+import {packShard,unpackShard,shardWords} from '../src/world/Rubble.ts';
 import {EditSync} from '../src/multiplayer/EditSync.ts';
 
-const cube={name:'stone',state:'stone',theme:'vanilla',solid:true,tiles:[],elements:[],collision:[{from:[0,0,0],to:[1,1,1]}]} as unknown as Block;
+const cube={name:'stone',state:'stone',theme:'vanilla',solid:true,tinted:[],tiles:[0],elements:[],collision:[{from:[0,0,0],to:[1,1,1]}]} as unknown as Block;
 const blocks=[undefined,cube,{...cube,name:'water',fluid:true},{...cube,collision:[{from:[0,0,0],to:[1,.5,1]}]}] as Block[];
 const ground=new Voxels();
 ground.fill([-8,-8,-8],[8,0,8],1);
@@ -53,8 +54,9 @@ for(const dt of [.1,1/30,1/144]){
 const slabWorld=new Voxels();
 slabWorld.set(-2,2,-2,3);
 const through:Rocket={position:[-1.5,2.75,-3],look:[0,0,1],distance:0,radius:1};
-assert.equal(advanceRocket(through,slabWorld,blocks,.1),null,'above the slab');
+for(let i=0;i<3;i++)assert.equal(advanceRocket(through,slabWorld,blocks,.1),null,'above the slab');
 const down:Rocket={position:[-1.5,4,-1.5],look:[0,-1,0],distance:0,radius:1};
+assert.equal(advanceRocket(down,slabWorld,blocks,.1),null,'the red tip lifts off before reaching the slab');
 const slabHit=advanceRocket(down,slabWorld,blocks,.1)!;
 assert.equal(slabHit.point[1],2.5);
 assert.equal(blastCells(slabWorld,blocks,slabHit,1)[0].box.to[1],.5);
@@ -124,4 +126,38 @@ assert.equal(reloaded.scorches.length,maxScorches);
 reloaded.clear();
 const reset=new EditStore('test',storage);
 assert.equal(reset.cells.size+reset.scorches.length,0);
-console.log('Destruction mode passed: swept hits, blast extent, fragment volume, edit batches, saved scorch marks and reset.');
+const base=new Vector3(-48,-16,3200000),packed=new Int16Array(shardWords);
+const original={
+  center:base.clone().add(new Vector3(15.823,.131,2.88)),rotation:new Quaternion(.2,-.35,.1,.85).normalize(),soot:.81,id:61564,
+  vertices:fracture(center,hit.point,randomStream(8))[0].map(v=>new Vector3(...v).subScalar(.5)),
+};
+packShard(original,base,packed,0);
+const restored=unpackShard(packed,0,base);
+assert.equal(restored.id,original.id);
+assert(original.center.distanceTo(restored.center)<.001);
+assert(original.rotation.angleTo(restored.rotation)<.0001);
+assert(restored.vertices.every((v,i)=>v.distanceTo(original.vertices[i])<.00005));
+
+// Exercise the full burst without an asset download. The floor extends far
+// beyond the blast so every ejected piece has somewhere to land.
+const fixture={...assets,opaque:{map:null},manifest:{...assets.manifest,atlas:{size:32,cell:32,pixels:16,tiles:[{start:0}]}}} as unknown as AssetManager;
+const field=new World(fixture,'test');
+field.collision.loaded=()=>true;
+field.voxels.fill([-50,-4,-50],[50,0,50],1);
+const affected=field.explode(hit,3);
+const fragments=new Fragments(field,false),eye=new Vector3(0,4,4);
+fragments.spawn(affected,hit,3,randomStream(22));
+const count=affected.reduce((n,cell)=>n+fracture(cell,hit.point,randomStream(1)).length,0);
+assert.equal(fragments.stats.active,count);
+assert(count>144);
+for(let frame=0;frame<180;frame++)fragments.update(1/30,eye);
+assert.deepEqual(fragments.stats,{settled:count,active:0,drawn:count});
+fragments.update(.1,new Vector3(-100,0,0));
+assert.deepEqual(fragments.stats,{settled:count,active:0,drawn:0});
+fragments.update(.1,eye);
+assert.equal(fragments.stats.drawn,count);
+const near=fragments.resting.lift(new Vector3(),4);
+assert(near.length>0&&near.length<count*.75,'the blast scatters material well beyond the crater');
+assert.equal(fragments.stats.settled+near.length,count);
+fragments.dispose();field.dispose();
+console.log('Destruction passed: swept hits, fracture volume, batch sync, persistent rubble, culling, scorch marks and reset.');

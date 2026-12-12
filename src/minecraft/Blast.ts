@@ -55,10 +55,15 @@ export function blastCells(voxels:Voxels,blocks:Block[],hit:BlockHit,radius:numb
   return cells;
 }
 
-export interface Rocket {position:Vec3;look:Vec3;distance:number;radius:number}
+export interface Rocket {position:Vec3;look:Vec3;distance:number;radius:number;age?:number}
 export function advanceRocket(rocket:Rocket,voxels:Voxels,blocks:Block[],dt:number){
   // Clip the full segment to the same shapes as the crosshair, even on a slow frame.
-  const step=Math.min(dt,.1)*36;
+  const age=rocket.age??0;
+  rocket.age=age+Math.min(dt,.1);
+  // Ease the prop out of the hand, then cruise. Integrating the curve keeps
+  // the position identical at the same time across refresh rates.
+  const travel=(t:number)=>30*t-4.5*(1-Math.exp(-6*t));
+  const step=travel(rocket.age)-travel(age);
   const hit=traceBlock(voxels,blocks,rocket.position,rocket.look,step);
   const distance=hit?.distance??step;
   for(let i=0;i<3;i++)rocket.position[i]+=rocket.look[i]*distance;

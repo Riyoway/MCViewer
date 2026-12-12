@@ -4,7 +4,8 @@ import {appendElement,emptyMesh} from '../minecraft/Mesher';
 import type {InventoryItem,UITheme} from '../ui/types';
 import type {PlayerModel} from './PlayerModel';
 import {launcherId} from '../minecraft/Blast';
-import {launcherGeometry} from './Launcher';
+import {launcherGeometry,rocketCenter} from './Launcher';
+import type {Camera} from 'three';
 
 export class HeldItem {
   readonly root=new Group();private pose=new Group();private key='';private pending='';private height=1;private revision=0;private requested?:InventoryItem;private theme?:UITheme;
@@ -23,6 +24,7 @@ export class HeldItem {
   clear(){this.revision++;this.clearThird();this.key=this.pending='';this.requested=undefined;this.height=0;for(const object of [...this.pose.children]){object.removeFromParent();if(object instanceof Mesh)object.geometry.dispose();}this.blockMaterial.map=this.assets.opaque.map;this.blockMaterial.needsUpdate=true;}
   dispose(){this.clear();this.thirdPerson.removeFromParent();this.blockMaterial.dispose();this.launcherMaterial.dispose();}
   showThirdPerson(model:PlayerModel,item:InventoryItem|undefined,theme:UITheme){
+    this.root.visible=false;
     this.select(item,theme);
     if(this.pending!==this.key){this.key=this.pending;void this.replace(item,theme);}
     this.attachThirdPerson(model);
@@ -73,15 +75,30 @@ export class HeldItem {
     if(this.thirdPerson.parent!==model.rightArm)model.rightArm.add(this.thirdPerson);
     model.holding=!!this.requested;this.thirdPerson.visible=!!this.key&&!!this.requested;
   }
-  update(dt:number,model:PlayerModel,visible:boolean){
+  rocketPose(camera:Camera){
+    if(!this.thirdMesh?.geometry.userData.rocketVertices)return;
+    const mount=this.root.visible?this.pose:this.thirdMesh;
+    mount.updateWorldMatrix(true,false);
+    const frame=mount.matrixWorld.clone();
+    // The hand uses a separate, origin-centred view camera.
+    if(this.root.visible){
+      camera.updateWorldMatrix(true,false);
+      frame.premultiply(camera.matrixWorld);
+    }
+    return frame.multiply(new Matrix4().makeTranslation(0,0,-rocketCenter));
+  }
+  setReloading(reloading:boolean){
+    const geometry=this.thirdMesh?.geometry;
+    if(geometry?.userData.rocketVertices)geometry.setDrawRange(reloading?geometry.userData.rocketVertices:0,Infinity);
+  }
+  update(dt:number,model:PlayerModel,visible:boolean,reloading=false){
     this.attachThirdPerson(model);
     const changing=this.pending!==this.key,target=changing?0:1;this.height+=Math.max(-dt*8,Math.min(dt*8,target-this.height));
     if(changing&&this.height<.1&&this.theme){this.key=this.pending;void this.replace(this.requested,this.theme);}
     this.root.visible=visible&&!!this.key;if(this.root.visible)model.hand.visible=false;
     const t=model.swingProgress,arc=t<1?Math.sin(Math.sqrt(t)*Math.PI):0,twist=t<1?Math.sin(t*t*Math.PI):0;
     if(this.requested?.id===launcherId){
-      const geometry=this.thirdMesh?.geometry;
-      if(geometry?.userData.rocketVertices)geometry.setDrawRange(t<.83?geometry.userData.rocketVertices:0,Infinity);
+      this.setReloading(reloading);
       this.root.matrix.makeRotationFromEuler(this.root.rotation.set(.23+.09*arc,.45,-.055))
         .setPosition(.44,-.37-(1-this.height)*.6+.026*arc,-.84+.09*arc);
       this.root.matrixWorldNeedsUpdate=true;

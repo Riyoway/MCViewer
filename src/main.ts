@@ -16,6 +16,8 @@ import {touchDefaults} from './core/TouchInput';
 import {FACES,type Vec3} from './minecraft/types';
 import {blastRadius,defaultBlastRadius,launcherId,maxScorches,validScorch} from './minecraft/Blast';
 import {Destruction} from './world/Destruction';
+import {Fragments} from './world/Fracture';
+import {writeRubble} from './viewer/RubbleStore';
 import {readDestruction,saveDestruction} from './ui/DestructionOptions';
 import { createRenderer } from './core/Renderer';
 import {ViewModelRenderer} from './core/ViewModelRenderer';
@@ -94,10 +96,12 @@ async function init() {
   startupProgress.value=3;
   const held=new HeldItem(assets),outline=new BlockOutline(),debris=new BlockParticles(assets);camera.add(held.root);scene.add(outline.mesh,debris.root);
   let destruction:Destruction|undefined;
+  let fragments:Fragments|undefined;
   const mode=$<HTMLInputElement>('destruction-mode'),importMode=$<HTMLInputElement>('import-destruction');
   const radiusField=$<HTMLInputElement>('blast-radius');
   function disposeWorld(){
     destruction?.dispose();destruction=undefined;assets.surface.set([]);
+    fragments?.dispose();fragments=undefined;
     if(world){scene.remove(world.root);world.dispose();world=null;}
   }
   const listUrls:string[]=[],mpListUrls:string[]=[];
@@ -355,6 +359,7 @@ async function init() {
   let guestRadius=0;
   let mpPeer: RTCPeerConnection | null = null, mpEdit: EditSync | null = null, mpNonce = '';
   let mpAvatar:PlayerModel|undefined,mpSkin:{texture:Texture;model:SkinModel}|undefined;
+  let peerHeld:HeldItem|undefined;
   let mpAcceptAnswer: ((answer: string) => Promise<RTCDataChannel>) | null = null;
   function sendPlayerSkin(){
     const channel=mpChannel;
@@ -576,6 +581,10 @@ async function init() {
         }
         return;
       }
+      if(kind==='launch'){
+        if(worldReady)destruction?.showLaunch(data,camera,peerHeld?.rocketPose(camera));
+        return;
+      }
       if(kind==='impact'){
         if(worldReady&&world&&destruction&&validScorch(packet)){
           const {position,face}=data as {position:Vec3;face:typeof FACES[number]};
@@ -618,7 +627,7 @@ async function init() {
   $('confirm-import').onclick=()=>void (async()=>{captureLoading();const record:SavedWorld={id:'local:'+crypto.randomUUID(),name:$<HTMLInputElement>('world-name').value.trim()||t('New World'),added:Date.now(),files:importFiles.slice(),pack:importPack};records.set(record.id,record);selected=record.id;
     saveDestruction(record.id,{enabled:importMode.checked,radius:defaultBlastRadius});
     const opened=await choose(record.id);if(!opened){saveDestruction(record.id);records.delete(record.id);return;}record.manifest=opened.data;await store.put(record);importFiles=[];importPack=undefined;$<HTMLButtonElement>('confirm-import').disabled=true;if(world===opened)play();})().catch(report);
-  $('delete-world').onclick=()=>{if(!selected||listMode==='samples')return;setLiteral($('delete-map-name'),records.get(selected)?.name??'');menu('delete-menu');};$('cancel-delete').onclick=()=>menu('map-menu');$('confirm-delete').onclick=()=>void (async()=>{if(selected&&!samples[selected]){await store.delete(selected);saveDestruction(selected);localStorage.removeItem('world-edits:'+selected);localStorage.removeItem('hotbar:'+selected);selected='';}menu('map-menu');await refreshList();})().catch(report);
+  $('delete-world').onclick=()=>{if(!selected||listMode==='samples')return;setLiteral($('delete-map-name'),records.get(selected)?.name??'');menu('delete-menu');};$('cancel-delete').onclick=()=>menu('map-menu');$('confirm-delete').onclick=()=>void (async()=>{if(selected&&!samples[selected]){await store.delete(selected);void writeRubble(selected).catch(report);saveDestruction(selected);localStorage.removeItem('world-edits:'+selected);localStorage.removeItem('hotbar:'+selected);selected='';}menu('map-menu');await refreshList();})().catch(report);
   const openPack=()=>{packReturn=ui;menu('pack-menu');const record=records.get(samples[selected]?'sample:'+selected:selected);if(record?.pack)setLiteral($('active-pack-name'),record.pack.name);else if(samples[selected])setText($('active-pack-name'),'{name} (Included)',{name:samples[selected].name});else setText($('active-pack-name'),'Default');setText($('pack-status'),selected?'':'Select a world first.');$<HTMLButtonElement>('pick-active-pack').disabled=$<HTMLButtonElement>('default-active-pack').disabled=!selected;};
   $('settings-pack').onclick=openPack;$('pause-pack').onclick=openPack;$('pack-back').onclick=()=>menu(packReturn);$('pick-active-pack').onclick=()=>$('active-pack-file').click();
   async function changePack(pack?:LocalFile){if(!selected)return;const id=samples[selected]?'sample:'+selected:selected,record=records.get(id)??{id,name:samples[selected].name,added:Date.now(),files:[],sample:selected};const old=record.pack;record.pack=pack;records.set(id,record);const position=player?[...player.position]:undefined,yaw=player?.yaw,pitch=player?.pitch,returnEntered=entered,opened=await choose(selected);if(!opened){record.pack=old;return;}if(position&&returnEntered&&player){player.position.splice(0,3,...position);player.yaw=yaw!;player.pitch=pitch!;player.update(0);}entered=returnEntered;await store.put(record);if(pack)setLiteral($('active-pack-name'),pack.name);else setText($('active-pack-name'),'Default');menu('pack-menu');}
@@ -732,10 +741,11 @@ async function init() {
       const modeSettings=mpGuestEdits?{enabled:!!guestRadius,radius:guestRadius}:readDestruction(name);
       held.clear();hud.selectWorld(name,theme,modeSettings.enabled);world=new World(assets,name,source,changes=>{try{mpEdit?.broadcastEdit(changes);}catch{/* drop edits when the channel is closing */}},mpGuestEdits);pendingImport=undefined;world.radius=config.view;scene.add(world.root);sky.select(name);const current=world;
       assets.surface.set(current.edits.scorches);
-      if(modeSettings.enabled)destruction=new Destruction(current,audio,modeSettings.radius,({point,position,face},radius)=>{
+      if(modeSettings.enabled||current.edits.scorches.length)fragments=new Fragments(current,!mpGuestEdits);
+      if(modeSettings.enabled)destruction=new Destruction(current,audio,fragments!,modeSettings.radius,({point,position,face},radius)=>{
         if(mpActive)try{sendMp(JSON.stringify({kind:'impact',point,position,face,radius}));}catch{/* the room is closing */}
       });
-      await Promise.all([current.start((done,total)=>{if(token===request){setMessage(loading,`Loading world... ${Math.round(done/Math.max(1,total)*100)}%`);const bar=$<HTMLProgressElement>('load-progress');bar.max=total||1;bar.value=done;}}),weather.select(name,imported?.climate)]);
+      await Promise.all([fragments?.resting.restore(),current.start((done,total)=>{if(token===request){setMessage(loading,`Loading world... ${Math.round(done/Math.max(1,total)*100)}%`);const bar=$<HTMLProgressElement>('load-progress');bar.max=total||1;bar.value=done;}}),weather.select(name,imported?.climate)]);
       if(token!==request)return;
       if(!player){player=new Player(camera,model,current.collision,canvas,locked=>{
         if(!worldReady)return;document.body.classList.toggle('playing',locked);$('hud').hidden=!locked;$('menus').inert=locked;
@@ -745,15 +755,15 @@ async function init() {
         createModel:()=>{
           const replica=new PlayerModel();
           applyPeerSkin(replica);mpAvatar=replica;
-          const replicaHeld=held.createReplica();
+          const replicaHeld=peerHeld=held.createReplica();
           remoteRoot.add(replica.root);
           return Object.assign(replica,{
             setHeldItem:(id:string|null)=>replicaHeld.showThirdPerson(replica,hud.item(id),hud.worldTheme),
-            dispose:()=>{mpAvatar=undefined;replicaHeld.dispose();replica.disposeSkin();},
+            dispose:()=>{mpAvatar=undefined;peerHeld=undefined;replicaHeld.dispose();replica.disposeSkin();},
           });
         },
       });
-      worldReady=true;spawn();audio.select(samples[name]?name:'tutorial');applySettings();enter.disabled=false;setLiteral(loading,'');announceWorld();
+      worldReady=true;spawn();audio.select(samples[name]?name:'tutorial',modeSettings.enabled);applySettings();enter.disabled=false;setLiteral(loading,'');announceWorld();
       if(imported?.warnings.length)console.info('World import:',imported.warnings);
       return current;
     }catch(cause){
@@ -788,7 +798,7 @@ async function init() {
   $('reset-map').addEventListener('click',()=>{if(!worldReady||!world)return;setLiteral($('reset-map-name'),world.data.name);menu('reset-menu');$('cancel-reset').focus();});
   const cancelReset=()=>{menu('pause-menu');$('reset-map').focus();};
   $('cancel-reset').addEventListener('click',cancelReset);
-  $('confirm-reset').addEventListener('click',()=>{if(!worldReady||!world)return;world.edits.clear();captureLoading();void choose(selected).then(opened=>{if(opened&&world===opened)play();});});
+  $('confirm-reset').addEventListener('click',()=>{if(!worldReady||!world)return;fragments?.dispose();fragments=undefined;void writeRubble(selected).catch(report);world.edits.clear();captureLoading();void choose(selected).then(opened=>{if(opened&&world===opened)play();});});
   $('change-map').addEventListener('click',()=>{entered=false;worldReady=false;hud.hide();controls.reset();debris.clear();quitMpSession();disposeWorld();audio.select('menu');menu('home-menu');document.exitPointerLock?.();$('home-worlds').focus();});
   window.addEventListener('wheel',event=>{
     if(!player?.locked||!player.active||!event.deltaY)return;
@@ -806,7 +816,10 @@ async function init() {
   function fireLauncher(){
     if(!destruction||hud.selectedItem?.id!==launcherId)return false;
     const {eye,look}=targetRay();
-    if(destruction.fire(eye,look,camera))model.swing();
+    if(destruction.fire(eye,look,camera,held.rocketPose(camera))){
+      model.swing();
+      if(mpActive)try{sendMp(JSON.stringify({kind:'launch',eye,look}));}catch{/* the room is closing */}
+    }
     return true;
   }
   const controls=new CreativeControls(()=>{
@@ -844,7 +857,7 @@ async function init() {
   });
   window.addEventListener('mouseup',event=>{const input=mouseInput(event.button);if(input)player?.releaseKey(input);});
   canvas.addEventListener('auxclick',event=>{if(player?.locked&&player.active)event.preventDefault();});
-  document.addEventListener('pointerlockchange',()=>controls.reset());window.addEventListener('blur',()=>controls.reset());window.addEventListener('pagehide',()=>world?.edits.flush());
+  document.addEventListener('pointerlockchange',()=>controls.reset());window.addEventListener('blur',()=>controls.reset());window.addEventListener('pagehide',()=>{fragments?.flush();world?.edits.flush();});
   canvas.addEventListener('contextmenu',event=>event.preventDefault());
   window.addEventListener('keydown',event=>{
     if(event.defaultPrevented&&ui==='map-menu')return;
@@ -882,13 +895,15 @@ async function init() {
       if(advancing)player.update(dt);
       if(player.active)controls.update(dt);
       if(advancing)destruction?.update(dt,camera);
+      if(!destruction)fragments?.update(0,camera.position);
+      if(destruction)peerHeld?.setReloading(destruction.peerReloading);
       presence?.broadcastLocal(player,{crouching:player.sneaking&&!player.movement.flying,swingCount:model.swingCount,heldItem:selectedItem?.id??null});
       presence?.update(dt);
       world.update(player.position,advancing?world.radius:1);
       if(player.position[1]<world.data.bounds.min[1]-20)spawn();
       if(world.error&&world.error!==lastWorldError){lastWorldError=world.error;report(world.error);}
     }
-    if(player&&world){held.select(selectedItem,hud.worldTheme);held.update(dt,model,player.active&&player.perspective===0);outline.update(worldReady&&selectedItem?.id!==launcherId&&player.active&&(player.locked||touchAim||config.touchMode==='joystick-crosshair')?world.target(targetRay().eye,targetRay().look):null,assets.manifest.blocks,player.active);debris.update(dt,camera,world,advancing);}
+    if(player&&world){held.select(selectedItem,hud.worldTheme);held.update(dt,model,player.active&&player.perspective===0,destruction?.reloading);outline.update(worldReady&&selectedItem?.id!==launcherId&&player.active&&(player.locked||touchAim||config.touchMode==='joystick-crosshair')?world.target(targetRay().eye,targetRay().look):null,assets.manifest.blocks,player.active);debris.update(dt,camera,world,advancing);}
     if(player&&world&&worldReady){
       const p=player.position,m=player.movement,distance=stepPosition?Math.hypot(p[0]-stepPosition[0],p[2]-stepPosition[2]):0;
       if(distance>2)stepDistance=0;else stepDistance+=distance;
@@ -915,7 +930,7 @@ async function init() {
       firstFrame=false;startupProgress.value=startupProgress.max;
       $('startup').hidden=true;$('menus').removeAttribute('aria-busy');
       if(focusInvite)$('join-room').focus();
-      if(new URLSearchParams(location.search).has('debug'))Object.defineProperty(window,'mcViewer',{configurable:true,get:()=>({touch,player,world,renderer,viewRenderer,mobileHome,skins,scene,camera,assets,sky,audio,weather,hud,config,controls,held,outline,debris,destruction,store,resourcePack,records,presence,attachMpChannel,mpGate:()=>mpGate,gateJoinWorld})});
+      if(new URLSearchParams(location.search).has('debug'))Object.defineProperty(window,'mcViewer',{configurable:true,get:()=>({touch,player,world,renderer,viewRenderer,mobileHome,skins,scene,camera,assets,sky,audio,weather,hud,config,controls,held,outline,debris,destruction,fragments,store,resourcePack,records,presence,attachMpChannel,mpGate:()=>mpGate,gateJoinWorld})});
     }
     if(ui==='world-settings-menu'){$<HTMLInputElement>('time').value=String(sky.time);updateTime();}
     if(debug&&player&&world)$('debug').textContent=`${fps} FPS\nXYZ ${player.position.map(n=>n.toFixed(1)).join(' / ')}\n${world.data.name}\n${t(player.movement.flying?'Flying':player.movement.swimming?'Swimming':'Walking')}`;

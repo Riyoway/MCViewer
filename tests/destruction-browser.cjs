@@ -37,7 +37,7 @@ async function exercise(browser,touch){
   };
   await page.addInitScript(()=>{
     localStorage.setItem('viewer-language','ja');
-    localStorage.setItem('world-settings',JSON.stringify({volume:0,effects:0,view:3,cycle:false}));
+    localStorage.setItem('world-settings',JSON.stringify({volume:0,effects:30,view:3,cycle:false}));
   });
   await page.goto(process.env.DESTRUCTION_TEST_URL||'http://127.0.0.1:5180/?debug');
   await page.waitForFunction(()=>window.mcViewer,null,{timeout:90000});
@@ -63,28 +63,54 @@ async function exercise(browser,touch){
     const p=mcViewer.player;
     p.position.splice(0,3,8,20,3);
     p.movement.flying=true;p.yaw=Math.PI;p.pitch=-Math.PI/4;p.update(.1);
+    const d=mcViewer.destruction,tick=d.update.bind(d);
+    window.flight=[];
+    d.update=(dt,camera)=>{
+      tick(dt,camera);
+      if(d.rockets.length)window.flight.push({distance:d.rockets[0].distance,instances:d.bodies.count,reloading:d.reloading});
+    };
   });
   await capture('before');
   if(touch)await page.touchscreen.tap(480,270);else await page.mouse.click(480,270);
   await page.waitForFunction(()=>mcViewer.world.edits.scorches.length===1);
+  const flight=await page.evaluate(()=>window.flight);
+  assert(flight.length>=2&&flight[0].distance<flight.at(-1).distance);
+  assert(flight.every(frame=>frame.instances===1&&frame.reloading),'one flying red tip while the hand is empty');
   await capture('impact');
-  await page.waitForFunction(()=>!mcViewer.world.stats.editing&&!mcViewer.destruction.cloud.mesh.visible);
+  await page.waitForFunction(()=>!mcViewer.world.stats.editing&&!mcViewer.destruction.cloud.mesh.visible&&!mcViewer.fragments.stats.active,null,{timeout:60000});
   const result=await page.evaluate(()=>{
-    const {world,destruction}=mcViewer;
+    const {world,fragments,camera}=mcViewer;
+    const near=fragments.stats;
+    fragments.update(0,camera.position.clone().addScalar(100));
+    const far=fragments.stats;
+    fragments.update(0,camera.position);
     return {cells:world.edits.cells.size,mark:world.edits.scorches[0],error:world.error,
-      bottom:world.voxels.get(8,10,8),rim:world.voxels.get(1,15,8),resting:destruction.fragments.mesh.visible};
+      bottom:world.voxels.get(8,10,8),rim:world.voxels.get(1,15,8),near,far,back:fragments.stats};
   });
   assert.equal(result.error,'');assert.equal(result.mark.radius,6);
   assert(result.cells>256);assert.equal(result.bottom,0);assert(result.rim);
-  assert.equal(result.resting,false);
+  assert(result.near.drawn>0);
+  assert.equal(result.far.drawn,0);
+  assert.equal(result.far.settled,result.near.settled);
+  assert.deepEqual(result.back,result.near);
+  const clips=await page.evaluate(async()=>{
+    const audio=mcViewer.audio;
+    return Promise.all(['launch','impact'].map(async key=>{
+      const [clip]=await audio.buffers.get(key);
+      return [clip.numberOfChannels,clip.duration];
+    }));
+  });
+  assert(clips.every(([channels,duration])=>channels===2&&duration>1)&&clips[1][1]>3);
   await capture('after');
   await pause();await activate('#change-map');await activate('#home-worlds');
   await activate('#maps [role=option]');
   assert(await page.isChecked('#destruction-mode'));
   await activate('#enter');await ready();
   assert.deepEqual(await page.evaluate(()=>[mcViewer.destruction.radius,mcViewer.world.edits.cells.size,mcViewer.world.edits.scorches.length]),[6,result.cells,1]);
+  assert.equal(await page.evaluate(()=>mcViewer.fragments.stats.settled),result.near.settled,'reload restores the rubble');
   await pause();await activate('#reset-map');await activate('#confirm-reset');await ready();
   assert.deepEqual(await page.evaluate(()=>[mcViewer.world.edits.cells.size,mcViewer.world.edits.scorches.length]),[0,0]);
+  assert.equal(await page.evaluate(()=>mcViewer.fragments.stats.settled),0);
   await pause();await activate('#change-map');await activate('#home-worlds');
   await activate('#maps [role=option]');await activate('label:has(#destruction-mode)');
   assert.equal(await page.isChecked('#destruction-mode'),false);

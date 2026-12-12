@@ -97,7 +97,7 @@ const fragmentShader=`
       vec3 soot=mix(vec3(.007,.006,.006),vec3(.46,.43,.41),smoke*smoke*smoke)*sun;
       if(kind==3.){
         color=mix(soot,vec3(.55,.51,.46)*sun,.55);
-        alpha=opacity*.46*(1.-age);
+        alpha=opacity*.27*(1.-age);
       }else{
         float temperature=clamp(heat*1.27+(hot*inv-.56)*2.45-.27,0.,1.)*smoothstep(0.,.12,heat);
         vec3 fire=mix(vec3(.16,.017,.002),vec3(1.,.19,.008),smoothstep(.02,.45,temperature));
@@ -151,9 +151,9 @@ export class BlastCloud {
     return p;
   }
   trail(point:Vec3,distance:number){
-    this.emit(3,point,.56,.22,0,distance*.125);
+    this.emit(3,point,.44,.10+Math.min(1,distance/8)*.07,0,distance*.125);
   }
-  glow(point:Vec3){this.emit(2,point,.13,.43,1.5,0);}
+  glow(point:Vec3){this.emit(2,point,.085,.11,.8,0);}
   burst(hit:BlockHit,radius:number,random:()=>number){
     const normal=new Vector3(...directions[hit.face]),scale=.55+radius*.65;
     this.emit(2,hit.point,.2,scale*2.3,1.85,0).origin.addScaledVector(normal,.3);
