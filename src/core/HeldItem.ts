@@ -63,9 +63,10 @@ export class HeldItem {
     this.thirdPerson.rotation.set(item.block!==undefined?75*Math.PI/180:0,item.block!==undefined?Math.PI/4:0,0);
     this.thirdPerson.scale.setScalar(item.block!==undefined?.375:.5);
     if(item.id===launcherId){
-      this.thirdPerson.position.set(1/16,-.4,-.17);
+      // Put the carry handle in the hand, clear of the forearm.
+      this.thirdPerson.position.set(1/16,-.81,.01);
       this.thirdPerson.scale.setScalar(1.05);
-      this.thirdPerson.rotation.set(-.32,0,0);
+      this.thirdPerson.rotation.set(-.22,0,0);
     }
   }
   private attachThirdPerson(model:PlayerModel){

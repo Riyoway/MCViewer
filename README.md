@@ -35,7 +35,7 @@ Imported worlds, resource packs and world edits are stored in the browser. Reset
 
 ### Destruction Mode
 
-Turn on **Destruction Mode** when adding a world or after selecting a saved or sample world. It starts off for each world. The Rocket Launcher appears first in the creative inventory and fills an empty hotbar slot if one is available. With it selected, click either mouse button or tap the world to fire.
+Turn on **Destruction Mode** when adding a world or after selecting a saved or sample world. It starts off for each world. The Rocket Launcher appears first in the creative inventory and fills an empty hotbar slot if one is available. With it selected, press Attack or Use (left or right click by default) or tap the world to fire.
 
 In **Options → Blast Radius**, choose a radius from 1 to 6 blocks. The default is 3. In multiplayer the host sets the mode and radius. Impacts break terrain, throw out textured fragments and leave scorch marks on exposed surfaces. The browser saves terrain edits and the latest 24 scorch marks. Switching the mode off keeps existing edits. **Reset World** clears all edits, including craters and scorch marks.
 
