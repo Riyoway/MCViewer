@@ -1,13 +1,15 @@
 import type {Manifest,Vec3} from './types';
 import {maxScorches,validScorch,type Scorch} from './Blast';
 
+export interface EditSnapshot {version:1;cells:Record<string,string|null>;scorches:Scorch[]}
+
 export class EditStore {
   readonly cells=new Map<string,string|null>();private timer:ReturnType<typeof setTimeout>|undefined;
   readonly originals=new Map<string,number>();
   readonly scorches:Scorch[]=[];
-  constructor(readonly name:string,private storage:Pick<Storage,'getItem'|'setItem'>|null=typeof localStorage==='undefined'?null:localStorage){
+  constructor(readonly name:string,private storage:Pick<Storage,'getItem'|'setItem'>|null=typeof localStorage==='undefined'?null:localStorage,snapshot?:EditSnapshot){
     try{
-      const data=JSON.parse(storage?.getItem(this.key)??'null');
+      const data=snapshot??JSON.parse(storage?.getItem(this.key)??'null');
       if(data?.version!==1)return;
       if(data.cells&&typeof data.cells==='object')for(const [key,value] of Object.entries(data.cells))if(/^-?\d+,-?\d+,-?\d+$/.test(key)&&(typeof value==='string'||value===null))this.cells.set(key,value);
       if(Array.isArray(data.scorches))this.scorches.push(...data.scorches.slice(-maxScorches).filter(validScorch));
@@ -39,5 +41,6 @@ export class EditStore {
     this.saveLater();
   }
   clear(){clearTimeout(this.timer);this.timer=undefined;this.cells.clear();this.originals.clear();this.scorches.length=0;this.flush();}
-  flush(){clearTimeout(this.timer);this.timer=undefined;try{this.storage?.setItem(this.key,JSON.stringify({version:1,cells:Object.fromEntries(this.cells),scorches:this.scorches}));}catch{/* Quota/private mode: current session remains editable. */}}
+  snapshot():EditSnapshot{return {version:1,cells:Object.fromEntries(this.cells),scorches:structuredClone(this.scorches)};}
+  flush(){clearTimeout(this.timer);this.timer=undefined;try{this.storage?.setItem(this.key,JSON.stringify(this.snapshot()));}catch{/* Quota/private mode: current session remains editable. */}}
 }

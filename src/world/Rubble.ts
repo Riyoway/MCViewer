@@ -63,13 +63,16 @@ export class Rubble {
       if((y&15)>=14)this.changed.add(`${x>>4},${(y>>4)+1},${z>>4}`);
     }
   }
-  async restore(){
-    if(!this.persistent||!this.world.edits.scorches.length)return;
+  snapshot():RubbleSection[]{
+    return [...this.pages.values()].map(({key,data})=>({key,data:data.slice()}));
+  }
+  async restore(snapshot?:RubbleSection[]){
+    if(!snapshot&&(!this.persistent||!this.world.edits.scorches.length))return;
     try{
-      const sections=await readRubble(this.world.name);
+      const sections=snapshot??await readRubble(this.world.name);
       if(this.disposed)return;
       for(const {key,data} of sections){
-        if(data instanceof Int16Array&&data.length%shardWords===0)this.pages.set(key,{key,data,base:origin(key)});
+        if(data instanceof Int16Array&&data.length%shardWords===0)this.pages.set(key,{key,data:snapshot?data.slice():data,base:origin(key)});
       }
     }catch(error){console.warn('Failed to restore fragments',error);}
   }

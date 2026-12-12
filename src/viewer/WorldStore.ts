@@ -1,6 +1,9 @@
 import type {WorldManifest} from '../minecraft/types';
+import type {EditSnapshot} from '../minecraft/EditStore';
+import type {RubbleSection} from './RubbleStore';
 export interface LocalFile {name:string;blob:Blob}
-export interface SavedWorld {id:string;name:string;added:number;files:LocalFile[];pack?:LocalFile;manifest?:WorldManifest;icon?:Blob;version?:string;sample?:string}
+export interface SampleProgress {edits:EditSnapshot;rubble:RubbleSection[];hotbar:unknown;slot:number}
+export interface SavedWorld {id:string;name:string;added:number;files:LocalFile[];pack?:LocalFile;manifest?:WorldManifest;icon?:Blob;version?:string;sample?:string;sampleProgress?:SampleProgress}
 export function safePath(name:string){const path=name.replaceAll('\\','/').replace(/^\.\//,'');if(path.startsWith('/')||/^[A-Za-z]:/.test(path)||path.split('/').includes('..'))throw new Error('Invalid file path');return path;}
 export class WorldStore {
   private db?:Promise<IDBDatabase>;

@@ -31,7 +31,7 @@ A browser-based Minecraft world viewer built with Three.js, TypeScript and Vite.
 
 ## Playing
 
-Imported worlds, resource packs and world edits are stored in the browser. Reset World removes local edits to the selected world.
+Sample Worlds opens a fresh copy each time. **Save and Quit to Title** adds a sample to **Select World**, with a thumbnail of the last world view. Reopen it from that list to continue and use **Save and Quit to Title** to update the save. Imported worlds and resource packs are stored in the browser. **Reset World** removes local edits to the current world.
 
 ### Destruction Mode
 
@@ -39,7 +39,7 @@ Turn on **Destruction Mode** when adding a world or after selecting a saved or s
 
 In **Options → Blast Radius**, choose a radius from 1 to 6 blocks. The default is 3. In multiplayer the host sets the mode and radius. The red tip leaves the launcher and impacts scatter fragments from the broken blocks. The blast sound follows the impact position and distance.
 
-The browser saves settled rubble, terrain edits and the latest 24 scorch marks. Settled fragments only render near the player and can scatter again in later explosions. Switching the mode off keeps existing edits. **Reset World** clears all edits, including craters, fragments and scorch marks. In multiplayer, only the host keeps rubble between sessions.
+Saved worlds include settled rubble, terrain edits and the latest 24 scorch marks. Settled fragments only render near the player and can scatter again in later explosions. Switching the mode off keeps existing edits. **Reset World** clears all edits, including craters, fragments and scorch marks. In multiplayer, only the host keeps rubble between sessions.
 
 ### Touch controls
 

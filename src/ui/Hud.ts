@@ -1,7 +1,7 @@
 import { WebGLRenderer,Scene,OrthographicCamera,Group,Euler,MeshBasicMaterial,SRGBColorSpace,NearestFilter } from 'three';
 import { AssetManager,assetUrl } from '../core/AssetManager';
 import { appendElement,emptyMesh } from '../minecraft/Mesher';
-import { Inventory,filterItems } from './Inventory';
+import { Inventory,filterItems,readHotbar } from './Inventory';
 import type { UIAssets,UITheme,InventoryItem } from './types';
 import {itemNames,t} from './Language';
 import {hotbarSlots,type ControlAction} from '../core/KeyBindings';
@@ -59,11 +59,11 @@ export class Hud {
     return new Hud(assets,data);
   }
   private slot(x:number,y:number){const button=document.createElement('button');button.className='inventory-slot';button.style.left=`${x}px`;button.style.top=`${y}px`;button.tabIndex=-1;button.addEventListener('pointerleave',()=>this.tooltip.hidden=true);this.panel.append(button);return button;}
-  selectWorld(name:string,theme?:string,destruction=false){
+  selectWorld(name:string|null,theme:string,destruction=false,restored?:{hotbar:unknown;slot:number}){
     this.material.map!.dispose();this.material.map=this.assets.opaque.map!.clone();this.material.map.minFilter=NearestFilter;this.material.map.needsUpdate=true;this.material.needsUpdate=true;
-    const base=this.data.themes[theme??(name.startsWith('tutorial')?'vanilla':name)]??this.data.themes.vanilla;
+    const base=this.data.themes[theme]??this.data.themes.vanilla;
     const launcher:InventoryItem={id:launcherId,name:t('Rocket Launcher'),firstPerson:{rotation:[0,0,0],translation:[0,0,0],scale:[1,1,1]}};
-    this.world=name;this.theme=destruction?{...base,items:[launcher,...base.items]}:base;
+    this.world=name??'';this.theme=destruction?{...base,items:[launcher,...base.items]}:base;
     this.hovered=null;this.icons.clear();this.catalog=this.theme.items;this.search.value='';this.row=0;
     this.hotbar.style.backgroundImage=`url("${assetUrl(this.theme.hotbar)}")`;this.panel.style.backgroundImage=`url("${assetUrl(this.theme.inventory)}")`;
     // A hidden inventory's CSS image otherwise waits until the first tap to load.
@@ -71,8 +71,8 @@ export class Hud {
     this.scroller.style.setProperty('--scroller',`url("${assetUrl(this.theme.scroller)}")`);
     (document.querySelector('.crosshair') as HTMLElement).style.backgroundImage=`url("${assetUrl(this.theme.crosshair)}")`;
     const crosshair=document.querySelector('.crosshair') as HTMLElement;crosshair.style.width=`${this.theme.crosshairSize[0]}px`;crosshair.style.height=`${this.theme.crosshairSize[1]}px`;
-    let saved:unknown;try{saved=JSON.parse(localStorage.getItem(`hotbar:${name}`)??'null');}catch{/* storage may be unavailable */}
-    this.inventory.load(saved,this.theme.items);
+    this.inventory.load(restored?.hotbar??(name?readHotbar(name):null),this.theme.items);
+    this.inventory.select(restored&&Number.isInteger(restored.slot)?restored.slot:0);
     if(destruction&&!this.inventory.hotbar.includes(launcherId)){
       const empty=this.inventory.hotbar.indexOf(null);
       if(empty>=0)this.inventory.assign(launcherId,empty);
@@ -109,7 +109,7 @@ export class Hud {
   private get maxRow(){return Math.max(0,Math.ceil(this.catalog.length/9)-5);}
   private scroll(row:number){this.row=Math.max(0,Math.min(this.maxRow,row));this.drawCatalog();this.hovered=null;this.tooltip.hidden=true;}
   item(id:string|null){return id?this.theme?.items.find(item=>item.id===id):undefined;}
-  private save(){try{localStorage.setItem(`hotbar:${this.world}`,JSON.stringify(this.inventory.hotbar));}catch{/* private mode */}}
+  private save(){if(this.world)try{localStorage.setItem(`hotbar:${this.world}`,JSON.stringify(this.inventory.hotbar));}catch{/* private mode */}}
   private resize(){const scale=Math.max(1,Math.min(4,Math.floor(innerWidth/320),Math.floor(innerHeight/240)));document.documentElement.style.setProperty('--gui-scale',String(scale));document.documentElement.style.setProperty('--inventory-scale',String(Math.min(3,(innerWidth-32)/195,(innerHeight-96)/136)));document.documentElement.style.setProperty('--touch-bar-scale',String(Math.min(2.5,(innerWidth-32)/204)));}
   private drawHotbar(){this.selection.style.left=`${this.inventory.selected*20-1}px`;for(let i=0;i<9;i++){const item=this.item(this.inventory.hotbar[i]);this.icon(this.bar[i],item);this.icon(this.slots[i],item);}this.drawCursor();}
   private drawCatalog(){for(let i=0;i<45;i++)this.icon(this.grid[i],this.catalog[this.row*9+i]);this.scroller.style.setProperty('--scroll-position',`${this.maxRow?this.row/this.maxRow*75:0}px`);this.scroller.setAttribute('aria-valuenow',String(this.row));this.scroller.setAttribute('aria-valuemax',String(this.maxRow));}

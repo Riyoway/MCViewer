@@ -4,12 +4,12 @@ export interface DestructionOptions {enabled:boolean;radius:number}
 const preferences=new Map<string,DestructionOptions>();
 const key=(world:string)=>'destruction:'+world;
 
-export function readDestruction(world:string):DestructionOptions {
+export function readDestruction(world:string,fallback?:DestructionOptions):DestructionOptions {
   const cached=preferences.get(world);
   if(cached)return cached;
   let saved;
   try{saved=JSON.parse(localStorage.getItem(key(world))??'null');}catch{/* private mode */}
-  return {enabled:saved?.enabled===true,radius:blastRadius(saved?.radius)};
+  return !saved&&fallback?fallback:{enabled:saved?.enabled===true,radius:blastRadius(saved?.radius)};
 }
 
 export function saveDestruction(world:string,options?:DestructionOptions){

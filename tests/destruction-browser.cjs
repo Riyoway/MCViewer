@@ -112,6 +112,9 @@ async function exercise(browser,touch){
     store.deposit(pieces);
   });
   await activate('#change-map');await activate('#home-worlds');
+  const thumbnail=page.locator('#maps [role=option] img');
+  assert.match(await thumbnail.getAttribute('src'),/^blob:/,'The imported world shows its saved thumbnail');
+  assert.equal(await thumbnail.evaluate(async image=>{await image.decode();return image.naturalWidth;}),128);
   await activate('#maps [role=option]');
   assert(await page.isChecked('#destruction-mode'));
   await activate('#enter');await ready();

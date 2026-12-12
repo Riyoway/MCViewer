@@ -133,6 +133,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     const guestSkin={width:64,height:32,red:36,slim:false};
     const errors=[];
     const testRetry=process.env.MULTIPLAYER_TEST_SIGNAL_RETRY==='1';
+    const savedSample=process.env.MULTIPLAYER_TEST_SAVED_SAMPLE==='1'?'local:saved-sample-fixture':null;
     let guestSockets=0,hostSockets=0,closeHostSignal;
     if(testRetry){
       const isBroker=url=>url.hostname==='0.peerjs.com';
@@ -155,6 +156,10 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
       });
     }
     await ready(host,debugUrl());
+    if(savedSample)await host.evaluate(id=>mcViewer.store.put({
+      id,name:'Saved sample fixture',sample:'tutorial',added:Date.now(),files:[],
+      sampleProgress:{edits:{version:1,cells:{},scorches:[]},rubble:[],hotbar:[],slot:0},
+    }),savedSample);
     await importSkin(host,hostSkin);
     await host.locator('#home-multiplayer').click();
     const worldButton=host.locator('#mp-world');
@@ -162,7 +167,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     const hostOptions=host.locator('#mp-world-list .world-entry');
     const selected=host.locator('#mp-world-list .world-entry[aria-selected=true]');
     const sample=await selected.getAttribute('data-world');
-    assert.equal(await hostOptions.count(),14);
+    assert.equal(await hostOptions.count(),savedSample?15:14);
     assert(await selected.evaluate(option=>document.activeElement===option));
     const nextWorld=await selected.evaluate(option=>option.nextElementSibling?.dataset.world??option.dataset.world);
     await host.keyboard.press('ArrowDown');
@@ -173,6 +178,10 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     await selected.waitFor();
     await host.keyboard.press('Enter');
     await host.locator('#multiplayer-menu').waitFor();
+    if(savedSample){
+      await worldButton.click();
+      await host.locator(`#mp-world-list [data-world="${savedSample}"]`).click();
+    }
     await host.locator('#create-room').click();
     await host.locator('#copy-invite').waitFor({timeout:30_000});
     await host.locator('#copy-invite').click();
@@ -180,6 +189,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     assert.match(new URL(invite).hash,/^#join=[a-f0-9]{32}$/);
     await host.locator('#room-play').click();
     await host.waitForFunction(()=>document.body.classList.contains('playing'),null,{timeout:90_000});
+    if(savedSample)assert.equal(await host.evaluate(()=>mcViewer.world.name),savedSample);
     await setHeldItemSlots(host);
     const edit=await host.evaluate(()=>{
       const {world,player,assets}=window.mcViewer;
@@ -206,6 +216,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     await guest.waitForFunction(()=>!document.querySelector('#room-play').disabled,null,{timeout:35_000});
     await guest.locator('#room-play').tap();
     await guest.waitForFunction(({position,id})=>window.mcViewer.world?.voxels.get(...position)===id,edit,{timeout:90_000});
+    if(savedSample)assert.equal(await guest.evaluate(()=>mcViewer.world.name),sample,'The guest loads the base template for a saved sample');
     await host.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
     await guest.waitForFunction(()=>window.mcViewer.presence?.size===1,null,{timeout:15_000});
     await expectSkins(host,hostSkin,guestSkin);
@@ -304,6 +315,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
       console.log('Manual WebRTC exchange transferred and opened the host’s imported ZIP without saving a copy in the guest’s library.');
     }
     assert.deepEqual(errors,[]);
+    if(savedSample)console.log('A saved sample room reuses the guest template and synchronizes the host changes.');
     if(testRetry)console.log('Invite recovered after an initial guest outage and a live host signaling disconnect.');
     console.log('WebRTC invite opened a two-player room, loaded host edits, synced a guest edit, and removed the guest on departure.');
   }finally{await browser.close();}
