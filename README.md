@@ -31,7 +31,9 @@ A browser-based Minecraft world viewer built with Three.js, TypeScript and Vite.
 
 ## Playing
 
-On browsers with an install prompt, open **Options → Install App** from the title screen or use the browser's install command. In Safari on iPhone or iPad, open the Share menu and choose **Add to Home Screen**. The viewer loads its world assets over the internet.
+On browsers with an install prompt, open **Options → Install App** from the title screen or use the browser's install command. In Safari on iPhone or iPad, open the Share menu and choose **Add to Home Screen**.
+
+Open the installed app online once to prepare its viewer assets. In **Select World**, imported saves show **Available Offline** when preparation is complete. For a saved sample world, select it and choose **Download for Offline Play** to download its terrain before disconnecting.
 
 Sample Worlds opens a fresh copy each time. **Save and Quit to Title** adds a sample to **Select World**, with a thumbnail of the last world view. Reopen it from that list to continue and use **Save and Quit to Title** to update the save. Imported worlds and resource packs are stored in the browser. **Reset World** removes local edits to the current world.
 

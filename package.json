@@ -25,6 +25,7 @@
     "test:world-saves-browser": "node tests/world-saves-browser.cjs",
     "test:controls-browser": "node tests/controls-browser.cjs",
     "test:destruction-browser": "node tests/destruction-browser.cjs",
+    "test:offline-browser": "node tests/offline-browser.cjs",
     "test:player-browser": "node tests/player-browser.cjs",
     "test:multiplayer-browser": "node tests/multiplayer-browser.cjs",
     "test:mobile-home-browser": "node tests/mobile-home-browser.cjs",

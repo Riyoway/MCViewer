@@ -68,6 +68,9 @@ body:not(.touch-device) .home-buttons{top:min(calc(25% + 48px),max(56px,calc(100
 .destruction-row{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:4px;text-align:center}
 .destruction-row:has([aria-pressed=true]) .muted{color:#ffdf84}
 body:not(.touch-device) #maps{bottom:78px}
+body:not(.touch-device) #map-menu:has(#offline-world-controls:not([hidden])) #maps{bottom:103px}
+#offline-world-controls{align-items:center;text-align:center;color:#ccc}
+#offline-world-controls p{margin:0}
 body:not(.touch-device) #add-menu .import-fields{top:34px;bottom:32px;overflow-y:auto}
 .touch-device #menus .destruction-row .option-button{height:44px;display:grid;place-items:center;font-size:14px}
 body:not(.touch-device) #settings-menu:has(#terrain-scorch-option:not([hidden])) .options-grid{top:42px}

@@ -8,6 +8,7 @@ import {setupInstall} from './ui/InstallApp';
 import {KeyBindingMenu,savedBindings} from './ui/KeyBindingMenu';
 import {languages,locale,loadLanguage,savedLanguage,bindLanguage,renderLanguage,t,setText,setLiteral,setMessage,type Locale} from './ui/Language';
 import {WorldStore,type SavedWorld,type LocalFile,type SampleProgress} from './viewer/WorldStore';
+import {offlineSupported,isOfflineReady,downloadOfflineWorld} from './viewer/OfflineWorlds';
 import {ImportedWorld,type ImportResult} from './viewer/ImportWorld';
 import {ResourcePack} from './viewer/ResourcePack';
 import {ConsoleGamma} from './core/ConsoleGamma';
@@ -172,6 +173,78 @@ async function init() {
   function selectEntry(id:string){
     selected=id;markWorldSelection($('maps'),id);enter.disabled=!id;$<HTMLButtonElement>('delete-world').disabled=!id||listMode==='samples';
     mode.disabled=!id;mode.checked=!!id&&destructionOptions(id).enabled;refreshOptions();
+    refreshOfflineControls();
+  }
+  const offlineControls=$('offline-world-controls');
+  const offlineStatus=$('offline-world-status');
+  const downloadButton=$<HTMLButtonElement>('download-world-offline');
+  let offlineCheck=0,failedOfflineSample:string|undefined;
+  let offlineDownload:{sample:string;controller:AbortController;percent:number}|undefined;
+  const sampleFor=(id:string)=>Object.hasOwn(samples,id)?id:records.get(id)?.sample;
+  function refreshOfflineControls(){
+    const token=++offlineCheck;
+    const sample=sampleFor(selected);
+    offlineControls.hidden=!offlineSupported||!selected||(listMode==='samples'&&navigator.onLine);
+    downloadButton.hidden=true;
+    offlineStatus.hidden=true;
+    if(offlineControls.hidden)return;
+    const showStatus=(label:string,params?:Record<string,number>)=>{
+      setText(offlineStatus,label,params);
+      offlineStatus.hidden=false;
+    };
+    if(offlineDownload&&offlineDownload.sample===sample&&listMode==='local'){
+      setText(downloadButton,'Cancel Download');
+      downloadButton.disabled=offlineDownload.controller.signal.aborted;
+      downloadButton.hidden=false;
+      showStatus('Downloading World… {percent}%',{percent:offlineDownload.percent});
+      return;
+    }
+    void (async()=>{
+      const ready=await isOfflineReady(sample);
+      const assetsReady=ready||await isOfflineReady();
+      if(token!==offlineCheck)return;
+      if(ready){showStatus('Available Offline');return;}
+      if(navigator.onLine&&sample&&listMode==='local'&&assetsReady){
+        setText(downloadButton,'Download for Offline Play');
+        downloadButton.disabled=!!offlineDownload;
+        downloadButton.hidden=false;
+        if(failedOfflineSample===sample)showStatus('Download incomplete. Try again.');
+      }else{
+        showStatus(navigator.onLine?'Preparing Offline Play…':'Connect to prepare this world for offline play.');
+      }
+    })().catch(report);
+  }
+  downloadButton.onclick=()=>void (async()=>{
+    const sample=sampleFor(selected);
+    if(!sample||!samples[sample]||listMode!=='local')return;
+    if(offlineDownload){
+      if(offlineDownload.sample===sample)offlineDownload.controller.abort();
+      refreshOfflineControls();
+      return;
+    }
+    const job={sample,controller:new AbortController(),percent:0};
+    failedOfflineSample=undefined;
+    offlineDownload=job;
+    refreshOfflineControls();
+    void navigator.storage?.persist?.().catch(()=>{});
+    try{
+      await downloadOfflineWorld(sample,samples[sample],[
+        weather.data.worlds[sample]?.climate,assets.manifest.audio[sample],
+      ],job.controller.signal,percent=>{
+        job.percent=percent;
+        if(sampleFor(selected)===sample)refreshOfflineControls();
+      });
+    }catch(error){
+      if(!job.controller.signal.aborted){failedOfflineSample=sample;report(error);}
+    }finally{
+      offlineDownload=undefined;
+      refreshOfflineControls();
+    }
+  })();
+  if(offlineSupported){
+    navigator.serviceWorker.addEventListener('controllerchange',refreshOfflineControls);
+    window.addEventListener('online',refreshOfflineControls);
+    window.addEventListener('offline',refreshOfflineControls);
   }
   mode.addEventListener('input',()=>{
     if(selected)saveDestruction(selected,{...destructionOptions(selected),enabled:mode.checked});
@@ -887,6 +960,11 @@ async function init() {
   async function openSelected(){
     if(ui==='room-menu'&&entered){play();return;}
     if(ui==='room-menu'&&$<HTMLButtonElement>('room-play').disabled)return;
+    if(ui==='map-menu'&&offlineSupported&&!navigator.onLine){
+      const id=selected,sample=sampleFor(id);
+      if(sample&&!await isOfflineReady(sample).catch(()=>false)){refreshOfflineControls();return;}
+      if(ui!=='map-menu'||id!==selected)return;
+    }
     if(mpGate?.roomWorld){
       const wid = mpGate.roomWorld, id = wid.startsWith('sample:') ? wid.slice(7) : wid;
       if(mpGate.decision==='transfer'){
@@ -1043,7 +1121,7 @@ async function init() {
     else if(event.code==='Escape'&&ui==='language-menu')menu(languageReturn);
     else if(event.code==='Escape'&&ui==='reset-menu')cancelReset();
     else if(event.code==='Escape'){if(ui==='loading-menu')cancelLoading();else if(ui==='pack-menu')menu(packReturn);else if(ui==='map-menu')menu('home-menu');else if(ui==='multiplayer-menu')menu('home-menu');else if(ui==='mp-world-menu')closeMpWorldPicker();else if(ui==='room-menu')$('room-back').click();else if(ui==='add-menu'||ui==='delete-menu')menu('map-menu');else if(ui.endsWith('-menu')&&ui!=='home-menu'&&ui!=='pause-menu')menu('settings-menu');}
-    else if(ui==='map-menu'&&event.target instanceof HTMLElement&&!event.target.closest('input,select')){const buttons=[...$('maps').querySelectorAll<HTMLButtonElement>('[data-world]')];if(event.code==='ArrowDown'||event.code==='ArrowUp'){event.preventDefault();const index=buttons.findIndex(b=>b.dataset.world===selected),next=buttons[Math.max(0,Math.min(buttons.length-1,index+(event.code==='ArrowDown'?1:-1)))];if(next){selectEntry(next.dataset.world!);next.focus();next.scrollIntoView({block:'nearest'});}}else if(event.code==='Enter'&&selected&&event.target.id!=='enter')void openSelected();}
+    else if(ui==='map-menu'&&event.target instanceof HTMLElement&&!event.target.closest('input,select')){const buttons=[...$('maps').querySelectorAll<HTMLButtonElement>('[data-world]')];if(event.code==='ArrowDown'||event.code==='ArrowUp'){event.preventDefault();const index=buttons.findIndex(b=>b.dataset.world===selected),next=buttons[Math.max(0,Math.min(buttons.length-1,index+(event.code==='ArrowDown'?1:-1)))];if(next){selectEntry(next.dataset.world!);next.focus();next.scrollIntoView({block:'nearest'});}}else if(event.code==='Enter'&&selected&&!event.target.closest('.list-actions'))void openSelected();}
   });
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();pause();report('Rendering was interrupted. Please reload the page.');});
   applySettings();
