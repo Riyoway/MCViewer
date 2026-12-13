@@ -75,8 +75,14 @@ try {
   }
   assert.equal((await inventory(directory)).files, 7);
   const app = join(directory, 'app'); await mkdir(join(app, 'menu'), { recursive: true });
-  for (const file of ['index.html', 'menu/logo.png', 'menu/logo-spring.png', 'menu/logo-summer.png', 'menu/viewer-data.json', 'menu/native-models.json', 'favicon.svg', 'og-image.png']) await writeFile(join(app, file), 'fixture');
-  assert.equal((await checkAppOutput(app)).files, 8);
+  await mkdir(join(app, 'icons'));
+  const appFiles = [
+    'index.html','favicon.svg','og-image.png','manifest.webmanifest','sw.js',
+    'icons/app-180.png','icons/app-192.png','icons/app-512.png',
+    'menu/logo.png','menu/logo-spring.png','menu/logo-summer.png','menu/viewer-data.json','menu/native-models.json',
+  ];
+  for (const file of appFiles) await writeFile(join(app, file), 'fixture');
+  assert.equal((await checkAppOutput(app)).files, appFiles.length);
   await mkdir(join(app, 'generated'));
   await assert.rejects(checkAppOutput(app), /leaked/);
   await rm(join(app, 'generated'), { recursive: true });

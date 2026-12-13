@@ -3,7 +3,7 @@ import {Vector3,Quaternion,PerspectiveCamera} from 'three';
 import {launcherGeometry} from '../src/core/Launcher.ts';
 import {CreativeControls} from '../src/core/CreativeControls.ts';
 import {AudioManager} from '../src/core/AudioManager.ts';
-import {advanceRocket,blastCells,blastRadius,defaultBlastRadius,defaultFireInterval,fireInterval,maxBlastRadius,maxScorches,type Rocket} from '../src/minecraft/Blast.ts';
+import {advanceRocket,blastCells,blastRadius,defaultBlastRadius,defaultFireInterval,fireInterval,maxBlastRadius,maxScorches,minFireInterval,type Rocket} from '../src/minecraft/Blast.ts';
 import {EditStore} from '../src/minecraft/EditStore.ts';
 import {faceCorners} from '../src/minecraft/Mesher.ts';
 import {Voxels} from '../src/minecraft/Voxels.ts';
@@ -70,7 +70,7 @@ assert.equal(blastRadius(NaN),defaultBlastRadius);
 assert.equal(blastRadius(0),1);
 assert.equal(blastRadius(1000),maxBlastRadius);
 assert.equal(fireInterval(undefined),defaultFireInterval);
-assert.equal(fireInterval(0),.25);
+assert.equal(fireInterval(0),.05);
 assert.equal(fireInterval(10),2);
 assert.equal(fireInterval(.72),.7);
 assert.equal(readDestruction('without-a-saved-interval').fireInterval,defaultFireInterval);
@@ -224,28 +224,32 @@ firingWorld.collision.loaded=()=>true;
 const firingFragments=new Fragments(firingWorld,false);
 const camera=new PerspectiveCamera();
 const aim={eye:[.5,10,.5] as Vec3,look:[0,0,1] as Vec3};
-for(const [button,interval] of [[0,.25],[0,.65],[2,.3],[2,2]]){
+for(const [button,interval,fps] of [[0,.05,30],[0,.25,60],[0,.65,60],[2,.3,60],[2,2,60]]){
   const launcher=new Destruction(firingWorld,new AudioManager({}),firingFragments,3,()=>assert.fail('The range is empty'),interval);
   const wrongAction=()=>assert.fail('The launcher should consume attack and use');
   const shotFrames:number[]=[];
   let frame=0;
-  const controls=new CreativeControls(wrongAction,wrongAction,wrongAction,()=>{
-    if(launcher.fire(aim.eye,aim.look,camera))shotFrames.push(frame);
+  const controls=new CreativeControls(wrongAction,wrongAction,wrongAction,repeating=>{
+    if(launcher.fire(aim.eye,aim.look,camera,undefined,{repeating})){
+      shotFrames.push(frame);
+      if(interval===minFireInterval)launcher.showLaunch(aim,camera);
+    }
     return true;
   });
   controls.down(button);
-  for(frame=1;frame<=360;frame++){
-    launcher.update(1/60,camera);
-    controls.update(1/60);
+  for(frame=1;frame<=6*fps;frame++){
+    launcher.update(1/fps,camera);
+    controls.update(1/fps);
   }
-  const framesPerShot=interval*60;
-  assert.deepEqual(shotFrames,Array.from({length:1+Math.floor(360/framesPerShot)},(_,i)=>i*framesPerShot));
+  const framesPerShot=interval*fps;
+  assert.deepEqual(shotFrames,Array.from({length:1+Math.floor(6/interval)},(_,i)=>Math.max(0,Math.ceil(i*framesPerShot-1e-8))));
   controls.up(button);
   const shotCount=shotFrames.length;
   for(let i=0;i<120;i++){launcher.update(1/60,camera);controls.update(1/60);}
   assert.equal(shotFrames.length,shotCount,'releasing the input stops automatic fire');
+  const peerFlights=launcher.rockets.filter(rocket=>rocket.remote).length;
   launcher.showLaunch(aim,camera);launcher.showLaunch(aim,camera);
-  assert.equal(launcher.rockets.filter(rocket=>rocket.remote).length,2,'closely spaced peer packets still render both rockets');
+  assert.equal(launcher.rockets.filter(rocket=>rocket.remote).length,peerFlights+2,'closely spaced peer packets still render both rockets');
   launcher.dispose();
 }
 firingFragments.dispose();firingWorld.dispose();

@@ -4,6 +4,7 @@ import menuMarkup from './ui/menus.html?raw';
 import {MinecraftText} from './ui/MinecraftText';
 import {Panorama} from './ui/Panorama';
 import {nativeOptions} from './ui/NativeOptions';
+import {setupInstall} from './ui/InstallApp';
 import {KeyBindingMenu,savedBindings} from './ui/KeyBindingMenu';
 import {languages,locale,loadLanguage,savedLanguage,bindLanguage,renderLanguage,t,setText,setLiteral,setMessage,type Locale} from './ui/Language';
 import {WorldStore,type SavedWorld,type LocalFile,type SampleProgress} from './viewer/WorldStore';
@@ -54,6 +55,7 @@ import {soundGroup} from './minecraft/BlockState';
 
 const $=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 $('menus').innerHTML=menuMarkup;
+setupInstall($<HTMLButtonElement>('install-app'));
 function refreshHomeLogo(){const image=$<HTMLImageElement>('home-logo'),source=`${import.meta.env.BASE_URL}menu/${seasonalLogo()}`;if(image.getAttribute('src')!==source)image.src=source;}
 refreshHomeLogo();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshHomeLogo();});
@@ -981,11 +983,11 @@ async function init() {
     const rect=canvas.getBoundingClientRect();camera.updateMatrixWorld();const look=new Vector3((touchAim.x-rect.left)/rect.width*2-1,1-(touchAim.y-rect.top)/rect.height*2,.5).unproject(camera).sub(camera.position).normalize();
     return {eye:camera.position.toArray() as Vec3,look:look.toArray() as Vec3};
   };
-  function fireLauncher(){
+  function fireLauncher(repeating:boolean){
     if(!player?.active||!worldReady||!destruction||hud.selectedItem?.id!==launcherId)return false;
     if(destruction.reloading)return true;
     const {eye,look}=targetRay();
-    if(destruction.fire(eye,look,camera,held.rocketPose(camera))){
+    if(destruction.fire(eye,look,camera,held.rocketPose(camera),{repeating})){
       model.swing();
       if(mpActive)try{sendMp(JSON.stringify({kind:'launch',eye,look}));}catch{/* the room is closing */}
     }

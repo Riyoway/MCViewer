@@ -29,6 +29,7 @@ export const translations:Record<string,[string,string,string,string]>={
   'Adds the Rocket Launcher':['ロケットランチャーを追加','添加火箭发射器','加入火箭發射器','로켓 발사기 추가'],
   'Blast Radius':['爆破半径','爆炸半径','爆炸半徑','폭발 반경'],
   'Fire Interval':['連射間隔','连射间隔','連射間隔','연사 간격'],
+  'Install App':['アプリをインストール','安装应用','安裝應用程式','앱 설치'],
   '{seconds} s':['{seconds}秒','{seconds} 秒','{seconds} 秒','{seconds}초'],
   'Terrain Scorch':['爆発跡の焦げ','地形焦痕','地形焦痕','폭발 자국 그을림'],
   'Debris Scorch':['破片の焦げ','碎块焦痕','碎塊焦痕','파편 그을림'],

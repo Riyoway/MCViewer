@@ -31,13 +31,15 @@ A browser-based Minecraft world viewer built with Three.js, TypeScript and Vite.
 
 ## Playing
 
+On browsers with an install prompt, open **Options → Install App** from the title screen or use the browser's install command. In Safari on iPhone or iPad, open the Share menu and choose **Add to Home Screen**. The viewer loads its world assets over the internet.
+
 Sample Worlds opens a fresh copy each time. **Save and Quit to Title** adds a sample to **Select World**, with a thumbnail of the last world view. Reopen it from that list to continue and use **Save and Quit to Title** to update the save. Imported worlds and resource packs are stored in the browser. **Reset World** removes local edits to the current world.
 
 ### Destruction Mode
 
 Turn on **Destruction Mode** when adding a world or after selecting a saved or sample world. It starts off for each world. The Rocket Launcher appears first in the creative inventory and fills an empty hotbar slot if one is available. With it selected, press Attack or Use (left or right click by default) or tap the world to fire.
 
-In **Options → Blast Radius**, choose a radius from 1 to 6 blocks. The default is 3. In multiplayer the host sets the mode and radius. The red tip leaves the launcher and impacts scatter fragments from the broken blocks. The blast sound follows the impact position and distance.
+In **Options → Blast Radius**, choose a radius from 1 to 6 blocks. The default is 3. Use **Fire Interval** to set the time between shots from 0.05 to 2 seconds. In multiplayer the host sets the mode, radius and firing interval. The red tip leaves the launcher and impacts scatter fragments from the broken blocks. The blast sound follows the impact position and distance.
 
 Saved worlds include settled rubble, terrain edits and the latest 24 scorch marks. Settled fragments only render near the player and can scatter again in later explosions. Switching the mode off keeps existing edits. **Reset World** clears all edits, including craters, fragments and scorch marks. In multiplayer, only the host keeps rubble between sessions.
 

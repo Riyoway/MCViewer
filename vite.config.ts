@@ -19,6 +19,9 @@ export default defineConfig(({mode,command})=>{
         await cp(resolve('public/menu'),resolve(output,'menu'),{recursive:true});
         await copyFile(resolve('public/favicon.svg'),resolve(output,'favicon.svg'));
         await copyFile(resolve('public/og-image.png'),resolve(output,'og-image.png'));
+        await copyFile(resolve('public/manifest.webmanifest'),resolve(output,'manifest.webmanifest'));
+        await copyFile(resolve('public/sw.js'),resolve(output,'sw.js'));
+        await cp(resolve('public/icons'),resolve(output,'icons'),{recursive:true});
         const size=await checkAppOutput(output);
         console.log(`App output: ${(size.bytes/1024**2).toFixed(2)} MiB, ${size.files} files.`);
       },

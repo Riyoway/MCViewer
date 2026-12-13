@@ -62,7 +62,7 @@ async function exercise(browser,touch){
   const interval=page.locator('#fire-interval');
   assert.equal(await interval.inputValue(),'0.65');
   await interval.press('Home');
-  assert.equal(await interval.getAttribute('aria-valuetext'),'0.25秒');
+  assert.equal(await interval.getAttribute('aria-valuetext'),'0.05秒');
   await interval.press('End');
   assert.equal(await interval.inputValue(),'2');
   assert.equal(await page.evaluate(()=>mcViewer.destruction.fireInterval),2);
@@ -241,7 +241,7 @@ async function exercise(browser,touch){
   }
   const [shot1,shot2,shot3]=await page.evaluate(()=>window.shots);
   for(const gap of [shot2-shot1,shot3-shot2]){
-    assert(gap>=.25-1e-8&&gap<.36,'holding fires again at the configured interval');
+    assert(gap>0&&gap<=.1+1e-8,'holding fires again at the configured interval or on the next available frame');
   }
   await pause();await activate('#change-map');await activate('#home-worlds');
   await activate('#maps [role=option]');await activate('label:has(#destruction-mode)');

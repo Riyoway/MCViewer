@@ -1,7 +1,7 @@
 import {Group,InstancedMesh,Matrix4,MeshBasicMaterial,Quaternion,Vector3,type Camera} from 'three';
 import {launcherGeometry} from '../core/Launcher';
 import {soundGroup} from '../minecraft/BlockState';
-import {advanceRocket,blastCells,blastRadius,defaultFireInterval,type BlastCell,type Rocket} from '../minecraft/Blast';
+import {advanceRocket,blastCells,blastRadius,defaultFireInterval,minFireInterval,type BlastCell,type Rocket} from '../minecraft/Blast';
 import type {BlockHit} from '../minecraft/Target';
 import type {World} from '../minecraft/WorldLoader';
 import type {Vec3} from '../minecraft/types';
@@ -10,6 +10,8 @@ import type {Fragments} from './Fracture';
 import type {AudioManager} from '../core/AudioManager';
 
 const forward=new Vector3(0,0,-1),size=new Vector3(1,1,1);
+// A rocket can spend up to 3.35 seconds in flight. Allow 3.6 seconds of shots for each player.
+const rocketCapacity=2*Math.ceil(3.6/minFireInterval);
 interface Flight extends Rocket {
   offset:Vec3;start:Quaternion;end:Quaternion;scale:Vector3;remote:boolean;
 }
@@ -18,13 +20,13 @@ export class Destruction {
   private root=new Group();
   readonly cloud:BlastCloud;
   readonly rockets:Flight[]=[];
-  // At 0.25 s per shot each player can have about 14 rockets in flight.
-  private bodies=new InstancedMesh(launcherGeometry(true),new MeshBasicMaterial({vertexColors:true}),32);
+  private bodies=new InstancedMesh(launcherGeometry(true),new MeshBasicMaterial({vertexColors:true}),rocketCapacity);
   private pose=new Matrix4();
   private displayScale=new Vector3();
   private turn=new Quaternion();
   private position=new Vector3();
   private time=0;
+  private previousFrameTime=0;
   private lastFire=-Infinity;
   private lastPeerFire=-Infinity;
   get reloading(){return this.time+1e-9<this.lastFire+this.fireInterval;}
@@ -35,11 +37,17 @@ export class Destruction {
     this.root.add(this.bodies,this.cloud.mesh);
     world.root.add(this.root);
   }
-  fire(eye:Vec3,look:Vec3,camera:Camera,mount?:Matrix4,remote=false){
+  fire(eye:Vec3,look:Vec3,camera:Camera,mount?:Matrix4,{remote=false,repeating=false}={}){
     if((!remote&&this.reloading)||this.rockets.length>=this.bodies.instanceMatrix.count)return false;
     // The peer already timed its shot. Delivery jitter can bunch up packets.
     if(remote)this.lastPeerFire=this.time;
-    else this.lastFire=this.time;
+    else {
+      // Retain the firing cadence when a frame arrives just after the scheduled shot.
+      // Start a fresh interval after a long gap, and fire at most once per frame.
+      const scheduled=this.lastFire+this.fireInterval;
+      this.lastFire=repeating&&scheduled>this.previousFrameTime&&this.time-scheduled<this.fireInterval
+        ?scheduled:this.time;
+    }
     const end=new Quaternion().setFromUnitVectors(forward,new Vector3(...look));
     const start=end.clone(),scale=size.clone(),offset=new Vector3();
     if(mount){
@@ -56,7 +64,7 @@ export class Destruction {
   showLaunch(data:unknown,camera:Camera,mount?:Matrix4){
     const {eye,look}=data as {eye:unknown;look:unknown};
     if(!vector(eye)||!vector(look)||Math.abs(Math.hypot(...look)-1)>.001||!this.world.collision.loaded(eye[0],eye[2]))return;
-    this.fire(eye,look,camera,mount,true);
+    this.fire(eye,look,camera,mount,{remote:true});
   }
   private impact(hit:BlockHit,radius:number,cells:BlastCell[],camera:Camera){
     const [x,y,z]=hit.position;
@@ -74,6 +82,7 @@ export class Destruction {
     this.impact(hit,radius,cells,camera);
   }
   update(dt:number,camera:Camera){
+    this.previousFrameTime=this.time;
     this.time+=dt;
     this.world.assets.surface.update(dt);
     let count=0;
