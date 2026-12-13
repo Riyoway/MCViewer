@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import {Vector3,Quaternion} from 'three';
+import {Vector3,Quaternion,PerspectiveCamera} from 'three';
 import {launcherGeometry} from '../src/core/Launcher.ts';
-import {advanceRocket,blastCells,blastRadius,defaultBlastRadius,maxBlastRadius,maxScorches,type Rocket} from '../src/minecraft/Blast.ts';
+import {CreativeControls} from '../src/core/CreativeControls.ts';
+import {AudioManager} from '../src/core/AudioManager.ts';
+import {advanceRocket,blastCells,blastRadius,defaultBlastRadius,defaultFireInterval,fireInterval,maxBlastRadius,maxScorches,type Rocket} from '../src/minecraft/Blast.ts';
 import {EditStore} from '../src/minecraft/EditStore.ts';
 import {faceCorners} from '../src/minecraft/Mesher.ts';
 import {Voxels} from '../src/minecraft/Voxels.ts';
@@ -10,6 +12,9 @@ import type {Block,Vec3} from '../src/minecraft/types.ts';
 import type {BlockHit} from '../src/minecraft/Target.ts';
 import type {AssetManager} from '../src/core/AssetManager.ts';
 import {randomStream} from '../src/world/BlastCloud.ts';
+import {BlastSurface} from '../src/world/BlastSurface.ts';
+import {Destruction} from '../src/world/Destruction.ts';
+import {readDestruction} from '../src/ui/DestructionOptions.ts';
 import {fracture,Fragments} from '../src/world/Fracture.ts';
 import {packShard,unpackShard,shardWords} from '../src/world/Rubble.ts';
 import {EditSync} from '../src/multiplayer/EditSync.ts';
@@ -64,6 +69,11 @@ assert.equal(blastCells(slabWorld,blocks,slabHit,1)[0].box.to[1],.5);
 assert.equal(blastRadius(NaN),defaultBlastRadius);
 assert.equal(blastRadius(0),1);
 assert.equal(blastRadius(1000),maxBlastRadius);
+assert.equal(fireInterval(undefined),defaultFireInterval);
+assert.equal(fireInterval(0),.25);
+assert.equal(fireInterval(10),2);
+assert.equal(fireInterval(.72),.7);
+assert.equal(readDestruction('without-a-saved-interval').fireInterval,defaultFireInterval);
 let previous=0;
 for(let radius=1;radius<=maxBlastRadius;radius++){
   const cells=blastCells(ground,blocks,hit,radius);
@@ -208,4 +218,35 @@ sample.center.y=14;
 rubble.resting.deposit([sample]);tick(90);
 assert.equal(rubble.resting.lift(new Vector3(8.5,9.5,8.5),.6).length,1,'old floating debris settles on load');
 rubble.dispose();deep.dispose();
-console.log('Destruction passed: swept hits, fracture volume, batch sync, terrain support, persistent rubble, culling, scorch marks and reset.');
+
+const firingWorld=new World({...fixture,daylight:{value:1},surface:new BlastSurface()} as AssetManager,'test');
+firingWorld.collision.loaded=()=>true;
+const firingFragments=new Fragments(firingWorld,false);
+const camera=new PerspectiveCamera();
+const aim={eye:[.5,10,.5] as Vec3,look:[0,0,1] as Vec3};
+for(const [button,interval] of [[0,.25],[0,.65],[2,.3],[2,2]]){
+  const launcher=new Destruction(firingWorld,new AudioManager({}),firingFragments,3,()=>assert.fail('The range is empty'),interval);
+  const wrongAction=()=>assert.fail('The launcher should consume attack and use');
+  const shotFrames:number[]=[];
+  let frame=0;
+  const controls=new CreativeControls(wrongAction,wrongAction,wrongAction,()=>{
+    if(launcher.fire(aim.eye,aim.look,camera))shotFrames.push(frame);
+    return true;
+  });
+  controls.down(button);
+  for(frame=1;frame<=360;frame++){
+    launcher.update(1/60,camera);
+    controls.update(1/60);
+  }
+  const framesPerShot=interval*60;
+  assert.deepEqual(shotFrames,Array.from({length:1+Math.floor(360/framesPerShot)},(_,i)=>i*framesPerShot));
+  controls.up(button);
+  const shotCount=shotFrames.length;
+  for(let i=0;i<120;i++){launcher.update(1/60,camera);controls.update(1/60);}
+  assert.equal(shotFrames.length,shotCount,'releasing the input stops automatic fire');
+  launcher.showLaunch(aim,camera);launcher.showLaunch(aim,camera);
+  assert.equal(launcher.rockets.filter(rocket=>rocket.remote).length,2,'closely spaced peer packets still render both rockets');
+  launcher.dispose();
+}
+firingFragments.dispose();firingWorld.dispose();
+console.log('Destruction passed: launcher fire timing, swept hits, fracture volume, batch sync, terrain support, persistent rubble, culling, scorch marks and reset.');

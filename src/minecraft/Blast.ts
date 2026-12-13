@@ -5,6 +5,7 @@ import {outlineBoxes,traceBlock,type BlockHit} from './Target';
 export const launcherId='rocket_launcher';
 export const defaultBlastRadius=3;
 export const maxBlastRadius=6;
+export const defaultFireInterval=.65;
 export const maxScorches=24;
 export interface Scorch {point:Vec3;radius:number}
 export interface BlastCell {
@@ -15,6 +16,10 @@ export interface BlastCell {
 }
 export function blastRadius(value:unknown){
   return typeof value==='number'&&Number.isFinite(value)?Math.max(1,Math.min(maxBlastRadius,Math.round(value))):defaultBlastRadius;
+}
+export function fireInterval(value:unknown){
+  if(typeof value!=='number'||!Number.isFinite(value))return defaultFireInterval;
+  return Math.max(.25,Math.min(2,Math.round(value*20)/20));
 }
 export function validScorch(value:unknown):value is Scorch {
   const mark=value as Scorch;

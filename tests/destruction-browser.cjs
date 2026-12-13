@@ -59,6 +59,13 @@ async function exercise(browser,touch){
   assert.equal(await page.inputValue('#blast-radius'),'3');
   await page.locator('#blast-radius').press('End');
   assert.equal(await page.inputValue('#blast-radius'),'6');
+  const interval=page.locator('#fire-interval');
+  assert.equal(await interval.inputValue(),'0.65');
+  await interval.press('Home');
+  assert.equal(await interval.getAttribute('aria-valuetext'),'0.25秒');
+  await interval.press('End');
+  assert.equal(await interval.inputValue(),'2');
+  assert.equal(await page.evaluate(()=>mcViewer.destruction.fireInterval),2);
   assert.equal(await page.inputValue('#terrainScorch'),'100');
   assert.equal(await page.inputValue('#debrisScorch'),'100');
   if(!touch){
@@ -187,6 +194,7 @@ async function exercise(browser,touch){
   assert(await page.isChecked('#destruction-mode'));
   await activate('#enter');await ready();
   await pause();await activate('#pause-settings');
+  assert.equal(await interval.inputValue(),'2','the world restores its firing interval after reload');
   assert.equal(await page.inputValue('#terrainScorch'),'0');
   assert.equal(await page.inputValue('#debrisScorch'),'1');
   await activate('#settings-back');await activate('#resume');await ready();
@@ -204,6 +212,37 @@ async function exercise(browser,touch){
   await pause();await activate('#reset-map');await activate('#confirm-reset');await ready();
   assert.deepEqual(await page.evaluate(()=>[mcViewer.world.edits.cells.size,mcViewer.world.edits.scorches.length]),[0,0]);
   assert.equal(await page.evaluate(()=>mcViewer.fragments.stats.settled),0);
+  await pause();await activate('#pause-settings');
+  await activate('#reset-settings');
+  assert.equal(await interval.inputValue(),'0.65');
+  await interval.press('Home');
+  await activate('#settings-back');await activate('#resume');await ready();
+  await page.evaluate(()=>{
+    const {player,destruction}=mcViewer;
+    player.pitch=Math.PI/2-.01;
+    player.update(0);
+    const fire=destruction.fire.bind(destruction);
+    window.shots=[];
+    destruction.fire=(...args)=>{
+      const launched=fire(...args);
+      if(launched)window.shots.push(destruction.time);
+      return launched;
+    };
+  });
+  if(touch){
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:480,y:270}]});
+    try{await page.waitForFunction(()=>window.shots.length>=3);}
+    finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+  }else{
+    await page.mouse.down();
+    try{await page.waitForFunction(()=>window.shots.length>=3);}
+    finally{await page.mouse.up();}
+  }
+  const [shot1,shot2,shot3]=await page.evaluate(()=>window.shots);
+  for(const gap of [shot2-shot1,shot3-shot2]){
+    assert(gap>=.25-1e-8&&gap<.36,'holding fires again at the configured interval');
+  }
   await pause();await activate('#change-map');await activate('#home-worlds');
   await activate('#maps [role=option]');await activate('label:has(#destruction-mode)');
   assert.equal(await page.isChecked('#destruction-mode'),false);
@@ -211,6 +250,7 @@ async function exercise(browser,touch){
   assert.equal(await page.evaluate(()=>!!mcViewer.destruction||!!mcViewer.hud.item('rocket_launcher')),false);
   await pause();await activate('#pause-settings');
   assert.equal(await page.isVisible('#blast-radius-option'),false);
+  assert.equal(await interval.isVisible(),false);
   assert.equal(await page.isVisible('#terrainScorch'),false);
   assert.equal(await page.isVisible('#debrisScorch'),false);
   assert.deepEqual(errors,[]);

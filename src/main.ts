@@ -14,7 +14,7 @@ import { Scene, PerspectiveCamera, Fog, Color, Vector3, Group, NearestFilter, Ne
 import {TouchControls,touchDevice} from './ui/TouchControls';
 import {touchDefaults} from './core/TouchInput';
 import {FACES,type Vec3} from './minecraft/types';
-import {blastRadius,defaultBlastRadius,launcherId,maxScorches,validScorch} from './minecraft/Blast';
+import {blastRadius,defaultBlastRadius,defaultFireInterval,fireInterval,launcherId,maxScorches,validScorch} from './minecraft/Blast';
 import {Destruction} from './world/Destruction';
 import {Fragments} from './world/Fracture';
 import {readRubble,writeRubble} from './viewer/RubbleStore';
@@ -101,6 +101,7 @@ async function init() {
   let lastWorldView:HTMLCanvasElement|undefined;
   const mode=$<HTMLInputElement>('destruction-mode'),importMode=$<HTMLInputElement>('import-destruction');
   const radiusField=$<HTMLInputElement>('blast-radius');
+  const fireIntervalField=$<HTMLInputElement>('fire-interval');
   function disposeWorld(){
     destruction?.dispose();destruction=undefined;assets.surface.set([]);
     fragments?.dispose();fragments=undefined;
@@ -398,6 +399,7 @@ async function init() {
   let mpHostedId='',mpGuestWorldId='',mpAutomatic=false,mpListening=false,mpSnapshotReady=false,mpAnnounced=false,mpServing=false;
   let mpSession:AbortController|undefined,mpGuestEdits:EditStore|undefined;
   let guestRadius=0;
+  let guestFireInterval=defaultFireInterval;
   let mpPeer: RTCPeerConnection | null = null, mpEdit: EditSync | null = null, mpNonce = '';
   let mpAvatar:PlayerModel|undefined,mpSkin:{texture:Texture;model:SkinModel}|undefined;
   let peerHeld:HeldItem|undefined;
@@ -450,6 +452,7 @@ async function init() {
     mpPeer = null;
     mpSession?.abort();mpSession=undefined;
     mpAutomatic=mpListening=mpSnapshotReady=mpAnnounced=mpServing=false;mpHostedId='';mpGuestEdits=undefined;guestRadius=0;
+    guestFireInterval=defaultFireInterval;
     if(mpGuestWorldId){records.delete(mpGuestWorldId);delete assets.manifest.worlds[mpGuestWorldId];mpGuestWorldId='';}
     mpAcceptAnswer = null;
     mpEdit = null;
@@ -562,7 +565,7 @@ async function init() {
     mpAnnounced=true;
     try{
       sendMp(JSON.stringify({kind:'world-announce',worldId:records.get(mpHostedId)?.sample??mpHostedId,name:world.data.name,release:import.meta.env.VITE_ASSET_BASE_URL,
-        radius:destruction?.radius,scorches:world.edits.scorches}));
+        radius:destruction?.radius,fireInterval:destruction?.fireInterval,scorches:world.edits.scorches}));
       let items:[string,string|null][]=[];
       for(const entry of world.edits.cells){items.push(entry);if(items.length===32){sendMp(JSON.stringify({kind:'snapshot',items}));items=[];}}
       if(items.length)sendMp(JSON.stringify({kind:'snapshot',items}));
@@ -608,17 +611,25 @@ async function init() {
       if(mpChannel!==channel||typeof event.data!=='string'||event.data.length>65536)return;
       let data:unknown;try{data=JSON.parse(event.data);}catch{return;}
       if(!data||typeof data!=='object')return;
-      const packet=data as {kind?:unknown;release?:unknown;items?:unknown;radius?:unknown;scorches?:unknown};
+      const packet=data as {kind?:unknown;release?:unknown;items?:unknown;radius?:unknown;fireInterval?:unknown;scorches?:unknown};
       const kind=packet.kind;
       if(role==='guest'&&kind==='world-announce'&&packet.release!==import.meta.env.VITE_ASSET_BASE_URL){leaveMultiplayer('This room uses a different viewer version. Reload the viewer.');return;}
       if(role==='guest'&&kind==='world-announce'&&!mpSnapshotReady){
         guestRadius=packet.radius===blastRadius(packet.radius)?packet.radius:0;
+        guestFireInterval=fireInterval(packet.fireInterval);
         if(Array.isArray(packet.scorches))for(const mark of packet.scorches.slice(-maxScorches))if(validScorch(mark))mpGuestEdits?.scorch(mark);
       }
       if(kind==='blast-radius'){
         if(role==='guest'&&guestRadius){
           guestRadius=blastRadius(packet.radius);
           if(destruction)destruction.radius=guestRadius;
+        }
+        return;
+      }
+      if(kind==='fire-interval'){
+        if(role==='guest'&&guestRadius){
+          guestFireInterval=fireInterval(packet.fireInterval);
+          if(destruction)destruction.fireInterval=guestFireInterval;
         }
         return;
       }
@@ -666,7 +677,7 @@ async function init() {
   for(const id of ['world-zip','world-folder'])$(id).onchange=()=>{const files=[...($<HTMLInputElement>(id).files??[])];importFiles=files.map(file=>({name:file.webkitRelativePath||file.name,blob:file}));if(files[0])setLiteral($('world-file-name'),id==='world-folder'?files[0].webkitRelativePath.split('/')[0]:files[0].name);else setText($('world-file-name'),'None selected');if(files[0])defaultWorldName=false;if(files[0])$<HTMLInputElement>('world-name').value=(id==='world-folder'?files[0].webkitRelativePath.split('/')[0]:files[0].name.replace(/\.zip$/i,''));$<HTMLButtonElement>('confirm-import').disabled=!importFiles.length;};
   $('import-pack-file').onchange=()=>{const file=$<HTMLInputElement>('import-pack-file').files?.[0];importPack=file?{name:file.name,blob:file}:undefined;if(file)setLiteral($('import-pack-name'),file.name);else setText($('import-pack-name'),'Default');};$('clear-import-pack').onclick=()=>{importPack=undefined;$<HTMLInputElement>('import-pack-file').value='';setText($('import-pack-name'),'Default');};
   $('confirm-import').onclick=()=>void (async()=>{captureLoading();const record:SavedWorld={id:'local:'+crypto.randomUUID(),name:$<HTMLInputElement>('world-name').value.trim()||t('New World'),added:Date.now(),files:importFiles.slice(),pack:importPack};records.set(record.id,record);selected=record.id;
-    saveDestruction(record.id,{enabled:importMode.checked,radius:defaultBlastRadius});
+    saveDestruction(record.id,{enabled:importMode.checked,radius:defaultBlastRadius,fireInterval:defaultFireInterval});
     const opened=await choose(record.id);if(!opened){saveDestruction(record.id);records.delete(record.id);return;}record.manifest=opened.data;await store.put(record);importFiles=[];importPack=undefined;$<HTMLButtonElement>('confirm-import').disabled=true;if(world===opened)play();})().catch(report);
   $('delete-world').onclick=()=>{if(!selected||listMode==='samples')return;setLiteral($('delete-map-name'),records.get(selected)?.name??'');menu('delete-menu');};
   $('cancel-delete').onclick=()=>menu('map-menu');
@@ -725,23 +736,38 @@ async function init() {
   });
   document.querySelectorAll<HTMLButtonElement>('[data-options-back]').forEach(button=>button.onclick=()=>menu('settings-menu'));
   function refreshDestruction(){
-    $('blast-radius-option').hidden=!worldReady||!destruction||!!mpGuestEdits;
+    const showLauncherOptions=worldReady&&!!destruction&&!mpGuestEdits;
+    $('blast-radius-option').hidden=!showLauncherOptions;
+    $('fire-interval-option').hidden=!showLauncherOptions;
     const showScorchOptions=worldReady&&!!fragments;
     $('terrain-scorch-option').hidden=!showScorchOptions;
     $('debris-scorch-option').hidden=!showScorchOptions;
     const radius=destruction?.radius??defaultBlastRadius;
     radiusField.value=String(radius);
     setText($('blast-radius-value'),'{count} blocks',{count:radius});
+    const interval=destruction?.fireInterval??defaultFireInterval;
+    fireIntervalField.value=String(interval);
+    setText($('fire-interval-value'),'{seconds} s',{seconds:new Intl.NumberFormat(locale()).format(interval)});
     refreshOptions();
   }
-  function setBlastRadius(radius:number){
+  function setLauncherSettings(radius:number,interval:number){
     if(!worldReady||!world||!destruction||mpGuestEdits)return;
-    destruction.radius=blastRadius(radius);
-    saveDestruction(world.name,{enabled:true,radius:destruction.radius});
-    if(mpActive)sendMp(JSON.stringify({kind:'blast-radius',radius:destruction.radius}));
+    const nextRadius=blastRadius(radius);
+    const nextInterval=fireInterval(interval);
+    const radiusChanged=nextRadius!==destruction.radius;
+    const intervalChanged=nextInterval!==destruction.fireInterval;
+    destruction.radius=nextRadius;
+    destruction.fireInterval=nextInterval;
+    saveDestruction(world.name,{enabled:true,radius:nextRadius,fireInterval:nextInterval});
+    if(mpActive)try{
+      if(radiusChanged)sendMp(JSON.stringify({kind:'blast-radius',radius:nextRadius}));
+      if(intervalChanged)sendMp(JSON.stringify({kind:'fire-interval',fireInterval:nextInterval}));
+    }catch{/* The room is closing. */}
     refreshDestruction();
   }
-  radiusField.addEventListener('input',()=>setBlastRadius(Number(radiusField.value)));
+  const updateLauncherSettings=()=>setLauncherSettings(Number(radiusField.value),Number(fireIntervalField.value));
+  radiusField.addEventListener('input',updateLauncherSettings);
+  fireIntervalField.addEventListener('input',updateLauncherSettings);
   let skinReturn='home-menu';
   function updateSkinUI(){if(skins.name==='Default')setText($('skin-name'),'Default');else setLiteral($('skin-name'),skins.name);const field=$<HTMLSelectElement>('skin-model');field.value=skins.model;field.disabled=!skins.canChangeModel;refreshOptions();}
   function openSkin(){skinReturn=ui;updateSkinUI();setLiteral($('skin-status'),'');menu('skin-menu');}
@@ -789,7 +815,7 @@ async function init() {
   const updateTime=()=>{const hours=((sky.time+6000)%24000)/1000,text=`${String(Math.floor(hours)).padStart(2,'0')}:${String(Math.floor(hours%1*60)).padStart(2,'0')}`;if($('time-value').textContent!==text)$('time-value').textContent=text;refreshOptions();};
   $('time').addEventListener('input',event=>{sky.time=Number((event.target as HTMLInputElement).value);updateTime();});
   document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach(button=>button.addEventListener('click',()=>{sky.time=Number(button.dataset.time);$<HTMLInputElement>('time').value=String(sky.time);updateTime();}));
-  $('reset-settings').addEventListener('click',()=>{Object.assign(config,defaults);bindingMenu.reset();setBlastRadius(defaultBlastRadius);sky.time=6000;applySettings();updateTime();});
+  $('reset-settings').addEventListener('click',()=>{Object.assign(config,defaults);bindingMenu.reset();setLauncherSettings(defaultBlastRadius,defaultFireInterval);sky.time=6000;applySettings();updateTime();});
   let languageReturn='home-menu';
   function refreshLanguages(){for(const button of document.querySelectorAll<HTMLElement>('[data-language]')){const selected=button.dataset.language===locale();button.classList.toggle('selected',selected);button.setAttribute('aria-selected',String(selected));}}
   for(const [code,name] of languages){const button=document.createElement('button');button.className='language-entry';button.dataset.language=code;button.textContent=name;button.setAttribute('role','option');button.lang=code;button.onclick=()=>void (async()=>{if(!await loadLanguage(code as Locale))return;renderLanguage(document.body);hud.setLanguage();if(defaultWorldName)$<HTMLInputElement>('world-name').value=t('New World');applySettings();updateTime();refreshLanguages();})().catch(report);$('languages').append(button);}
@@ -815,14 +841,16 @@ async function init() {
       if(pack){const original=assets.manifest.worlds[name].environment??{sun:'sun.png',moon:'moon.png',clouds:'clouds.png'};assets.manifest.worlds[name].environment={...original,...pack.environment};await sky.loadEnvironment(assets.manifest.worlds[name].environment!);}
       const restored=template&&!mpGuestEdits?(progress??(fresh?undefined:await savedSampleProgress(record))):undefined;
       if(token!==request){source?.dispose();return;}
-      const modeSettings=mpGuestEdits?{enabled:!!guestRadius,radius:guestRadius}:destructionOptions(name);
+      const modeSettings=mpGuestEdits
+        ?{enabled:!!guestRadius,radius:guestRadius,fireInterval:guestFireInterval}
+        :destructionOptions(name);
       const autoSave=!template&&!mpGuestEdits,edits=mpGuestEdits??(template?new EditStore(name,null,restored?.edits):undefined);
       held.clear();hud.selectWorld(autoSave?name:null,theme,modeSettings.enabled,restored);world=new World(assets,name,source,changes=>{try{mpEdit?.broadcastEdit(changes);}catch{/* drop edits when the channel is closing */}},edits);pendingImport=undefined;world.radius=config.view;scene.add(world.root);sky.select(name);const current=world;
       assets.surface.set(current.edits.scorches);
       if(modeSettings.enabled||current.edits.scorches.length||restored?.rubble.length)fragments=new Fragments(current,autoSave);
       if(modeSettings.enabled)destruction=new Destruction(current,audio,fragments!,modeSettings.radius,({point,position,face},radius)=>{
         if(mpActive)try{sendMp(JSON.stringify({kind:'impact',point,position,face,radius}));}catch{/* the room is closing */}
-      });
+      },modeSettings.fireInterval);
       await Promise.all([fragments?.resting.restore(restored?.rubble),current.start((done,total)=>{if(token===request){setMessage(loading,`Loading world... ${Math.round(done/Math.max(1,total)*100)}%`);const bar=$<HTMLProgressElement>('load-progress');bar.max=total||1;bar.value=done;}}),weather.select(sampleId??name,imported?.climate)]);
       if(token!==request)return;
       if(!player){player=new Player(camera,model,current.collision,canvas,locked=>{
@@ -954,7 +982,8 @@ async function init() {
     return {eye:camera.position.toArray() as Vec3,look:look.toArray() as Vec3};
   };
   function fireLauncher(){
-    if(!destruction||hud.selectedItem?.id!==launcherId)return false;
+    if(!player?.active||!worldReady||!destruction||hud.selectedItem?.id!==launcherId)return false;
+    if(destruction.reloading)return true;
     const {eye,look}=targetRay();
     if(destruction.fire(eye,look,camera,held.rocketPose(camera))){
       model.swing();
@@ -963,15 +992,15 @@ async function init() {
     return true;
   }
   const controls=new CreativeControls(()=>{
-    if(!player?.active||!world||!worldReady||fireLauncher())return;model.swing();const ray=targetRay(),hit=world.target(ray.eye,ray.look);
+    if(!player?.active||!world||!worldReady)return;model.swing();const ray=targetRay(),hit=world.target(ray.eye,ray.look);
     if(!hit||hud.selectedItem?.id.endsWith('_sword'))return;const block=assets.manifest.blocks[hit.id],light=world.light(...hit.position);
     if(world.destroy(hit)){debris.break(hit,light,world);audio.effect(`dig_${soundGroup(block.name)}`,1,.8);}
   },()=>{
-    if(!player?.active||!world||!worldReady||fireLauncher())return;
+    if(!player?.active||!world||!worldReady)return;
     const ray=targetRay(),hit=world.target(ray.eye,ray.look);if(!hit)return;
     if(!player.sneaking){const sound=world.interact(ray.eye,ray.look);if(sound){model.swing();audio.effect(sound,.9);return;}}
     const item=hud.selectedItem;if(item&&world.place(item.id,hit,ray.look,player.position)){model.swing();const base=assets.manifest.blocks[assets.manifest.building?.[world.building.theme]?.[item.id]??0];const group=soundGroup(base?.name??'stone');audio.effect(group==='glass'?'stone':group,1,.8);}
-  },()=>{if(player?.locked&&world){const hit=world.target(player.eye.toArray(),player.look.toArray());if(hit)hud.pick(assets.manifest.blocks[hit.id].name);}});
+  },()=>{if(player?.locked&&world){const hit=world.target(player.eye.toArray(),player.look.toArray());if(hit)hud.pick(assets.manifest.blocks[hit.id].name);}},fireLauncher);
   const pause=()=>{if(!worldReady)return;openPause();document.exitPointerLock?.();};
   const inventory=()=>{if(!worldReady)return;menu('inventory');hud.show(!touch?.enabled);document.exitPointerLock?.();};
   function handleInput(actions:readonly ControlAction[],pressed:boolean){
@@ -1033,8 +1062,8 @@ async function init() {
     const selectedItem=player&&world?hud.selectedItem:undefined;
     if(player&&world&&worldReady){
       if(advancing)player.update(dt);
-      if(player.active)controls.update(dt);
       if(advancing)destruction?.update(dt,camera);
+      if(player.active)controls.update(dt);
       if(!destruction)fragments?.update(advancing?dt:0,camera.position);
       if(destruction)peerHeld?.setReloading(destruction.peerReloading);
       presence?.broadcastLocal(player,{crouching:player.sneaking&&!player.movement.flying,swingCount:model.swingCount,heldItem:selectedItem?.id??null});

@@ -1,7 +1,7 @@
 import {Group,InstancedMesh,Matrix4,MeshBasicMaterial,Quaternion,Vector3,type Camera} from 'three';
 import {launcherGeometry} from '../core/Launcher';
 import {soundGroup} from '../minecraft/BlockState';
-import {advanceRocket,blastCells,blastRadius,type BlastCell,type Rocket} from '../minecraft/Blast';
+import {advanceRocket,blastCells,blastRadius,defaultFireInterval,type BlastCell,type Rocket} from '../minecraft/Blast';
 import type {BlockHit} from '../minecraft/Target';
 import type {World} from '../minecraft/WorldLoader';
 import type {Vec3} from '../minecraft/types';
@@ -18,24 +18,28 @@ export class Destruction {
   private root=new Group();
   readonly cloud:BlastCloud;
   readonly rockets:Flight[]=[];
-  private bodies=new InstancedMesh(launcherGeometry(true),new MeshBasicMaterial({vertexColors:true}),8);
+  // At 0.25 s per shot each player can have about 14 rockets in flight.
+  private bodies=new InstancedMesh(launcherGeometry(true),new MeshBasicMaterial({vertexColors:true}),32);
   private pose=new Matrix4();
   private displayScale=new Vector3();
   private turn=new Quaternion();
   private position=new Vector3();
-  private cooldown=0;
-  private remoteCooldown=0;
-  get reloading(){return this.cooldown>0;}
-  get peerReloading(){return this.remoteCooldown>0;}
-  constructor(private world:World,private audio:AudioManager,readonly fragments:Fragments,public radius:number,private notify:(hit:BlockHit,radius:number)=>void){
+  private time=0;
+  private lastFire=-Infinity;
+  private lastPeerFire=-Infinity;
+  get reloading(){return this.time+1e-9<this.lastFire+this.fireInterval;}
+  get peerReloading(){return this.time+1e-9<this.lastPeerFire+this.fireInterval;}
+  constructor(private world:World,private audio:AudioManager,readonly fragments:Fragments,public radius:number,private notify:(hit:BlockHit,radius:number)=>void,public fireInterval=defaultFireInterval){
     this.cloud=new BlastCloud(world.assets.daylight);
     this.bodies.count=0;this.bodies.frustumCulled=false;
     this.root.add(this.bodies,this.cloud.mesh);
     world.root.add(this.root);
   }
   fire(eye:Vec3,look:Vec3,camera:Camera,mount?:Matrix4,remote=false){
-    if((remote?this.remoteCooldown:this.cooldown)>0||this.rockets.length>=this.bodies.instanceMatrix.count)return false;
-    if(remote)this.remoteCooldown=.65;else this.cooldown=.65;
+    if((!remote&&this.reloading)||this.rockets.length>=this.bodies.instanceMatrix.count)return false;
+    // The peer already timed its shot. Delivery jitter can bunch up packets.
+    if(remote)this.lastPeerFire=this.time;
+    else this.lastFire=this.time;
     const end=new Quaternion().setFromUnitVectors(forward,new Vector3(...look));
     const start=end.clone(),scale=size.clone(),offset=new Vector3();
     if(mount){
@@ -70,8 +74,7 @@ export class Destruction {
     this.impact(hit,radius,cells,camera);
   }
   update(dt:number,camera:Camera){
-    this.cooldown=Math.max(0,this.cooldown-dt);
-    this.remoteCooldown=Math.max(0,this.remoteCooldown-dt);
+    this.time+=dt;
     this.world.assets.surface.update(dt);
     let count=0;
     for(const rocket of this.rockets){

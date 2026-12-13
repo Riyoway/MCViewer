@@ -1,6 +1,6 @@
-import {blastRadius} from '../minecraft/Blast';
+import {blastRadius,fireInterval} from '../minecraft/Blast';
 
-export interface DestructionOptions {enabled:boolean;radius:number}
+export interface DestructionOptions {enabled:boolean;radius:number;fireInterval:number}
 const preferences=new Map<string,DestructionOptions>();
 const key=(world:string)=>'destruction:'+world;
 
@@ -9,7 +9,11 @@ export function readDestruction(world:string,fallback?:DestructionOptions):Destr
   if(cached)return cached;
   let saved;
   try{saved=JSON.parse(localStorage.getItem(key(world))??'null');}catch{/* private mode */}
-  return !saved&&fallback?fallback:{enabled:saved?.enabled===true,radius:blastRadius(saved?.radius)};
+  return !saved&&fallback?fallback:{
+    enabled:saved?.enabled===true,
+    radius:blastRadius(saved?.radius),
+    fireInterval:fireInterval(saved?.fireInterval),
+  };
 }
 
 export function saveDestruction(world:string,options?:DestructionOptions){
