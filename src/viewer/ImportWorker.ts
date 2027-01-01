@@ -84,7 +84,10 @@ function column(origin:Vec3){const origins=columns.get(`${origin[0]/16},${origin
     // the main thread; saved light in valid chunks is otherwise left untouched.
     editLighting(voxels,manifest.blocks,lights,[[origin[0]-8,lightMax-1,origin[2]-8],[origin[0]+24,lightMax-1,origin[2]+24]],lightMax,(x,z)=>columns.has(`${x>>4},${z>>4}`),light,lightMin);readyLighting.add(key);
   }
-  for(const p of origins){const mesh=meshChunk(voxels,manifest.blocks,p,light,true);append(result.opaque,mesh.opaque);append(result.transparent,mesh.transparent);}
-  return {meshBuffer:encodeMeshes(result),voxelBuffer:encodeColumn(voxels,origins,light)};
+  for(const p of origins){
+    const cells=voxels.chunks.get(`${p[0]/16},${p[1]/16},${p[2]/16}`);
+    if(!cells?.some(Boolean))continue;
+    const mesh=meshChunk(voxels,manifest.blocks,p,light,true);append(result.opaque,mesh.opaque);append(result.transparent,mesh.transparent);}
+  return {meshBuffer:encodeMeshes(result),voxelBuffer:encodeColumn(voxels,origins,lights)};
 }
 scope.onmessage=async event=>{const {id,type,data}=event.data;try{const result=type==='load'?await load(data):column(data.origin);scope.postMessage({id,result},type==='column'?[(result as ReturnType<typeof column>).meshBuffer,(result as ReturnType<typeof column>).voxelBuffer]:[]);}catch(error){scope.postMessage({id,error:error instanceof Error?error.message:String(error)});}};

@@ -182,6 +182,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
       await worldButton.click();
       await host.locator(`#mp-world-list [data-world="${savedSample}"]`).click();
     }
+    await host.locator('label:has(#mp-destruction)').click();
     await host.locator('#create-room').click();
     await host.locator('#copy-invite').waitFor({timeout:30_000});
     await host.locator('#copy-invite').click();
@@ -189,6 +190,7 @@ async function openMenuWhileFalling(page,peer,menuButton,menu){
     assert.match(new URL(invite).hash,/^#join=[a-f0-9]{32}$/);
     await host.locator('#room-play').click();
     await host.waitForFunction(()=>document.body.classList.contains('playing'),null,{timeout:90_000});
+    assert(await host.evaluate(()=>!!mcViewer.destruction),'The host uses the chosen world settings');
     if(savedSample)assert.equal(await host.evaluate(()=>mcViewer.world.name),savedSample);
     await setHeldItemSlots(host);
     const edit=await host.evaluate(()=>{

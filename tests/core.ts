@@ -30,6 +30,10 @@ body.position.splice(0,3,0,.5,0);body.flying=true;for(let i=0;i<10;i++)body.tick
 const cells=new Voxels();cells.set(-1,0,-1,stone);const restored=new Voxels(),light=new Voxels();
 decodeColumn(encodeColumn(cells,[[-16,0,-16]],()=>0xA7),-16,-16,restored,light);
 assert.equal(restored.get(-1,0,-1),stone);assert.equal(light.get(-1,0,-1),0xA7);assert.throws(()=>decodeColumn(new ArrayBuffer(12),0,0,restored));
+// Imported columns copy light sections directly, including empty sky above the saved terrain.
+light.set(-1,3,-1,0);
+assert.deepEqual(encodeColumn(cells,[[-16,0,-16],[-16,16,-16]],light),
+  encodeColumn(cells,[[-16,0,-16],[-16,16,-16]],(x,y,z)=>y>=16?240:light.get(x,y,z)));
 assert.equal(consoleGammaExponent(0),2);assert.equal(consoleGammaExponent(50),.8);assert.equal(consoleGammaExponent(100),.5);assert.equal(consoleGammaExponent(NaN),.8);
 for(const padded of [false,true]) {
   const bits=5,perWord=Math.floor(64/bits),values=Array.from({length:4096},(_,i)=>i%17),words=Array<bigint>(padded?Math.ceil(4096/perWord):Math.ceil(4096*bits/64)).fill(0n);
