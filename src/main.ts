@@ -61,7 +61,7 @@ function refreshHomeLogo(){const image=$<HTMLImageElement>('home-logo'),source=`
 refreshHomeLogo();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshHomeLogo();});
 document.body.classList.add('panorama-menu');
-document.title='Minecraft World Viewer';
+
 const panoramaShade=document.createElement('div');panoramaShade.id='panorama-shade';$('world').after(panoramaShade);
 const canvas=$<HTMLCanvasElement>('world'),enter=$<HTMLButtonElement>('enter'),loading=$('loading');
 const startupProgress=$<HTMLProgressElement>('startup-progress');

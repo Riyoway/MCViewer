@@ -11,3 +11,4 @@ asset-sources/
 /*-assets/
 public/generated/
 *.bundle
+.wrangler/

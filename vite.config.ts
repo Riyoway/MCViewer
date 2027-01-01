@@ -38,6 +38,8 @@ export default defineConfig(({mode,command})=>{
         for(const file of files)hash.update(file).update(await readFile(resolve(output,file)));
         const config={files,assetBase:external+'/',version:hash.digest('hex').slice(0,20)};
         await writeFile(resolve(output,'sw.js'),source.replace('/* offline build */ null',JSON.stringify(config)));
+        // Keep /index.html and /menu/credits.html addressable by the offline cache.
+        await writeFile(resolve(output,'_redirects'),'/ /index.html 200\n');
         const size=await checkAppOutput(output);
         console.log(`App output: ${(size.bytes/1024**2).toFixed(2)} MiB, ${size.files} files.`);
       },

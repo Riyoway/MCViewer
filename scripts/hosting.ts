@@ -6,7 +6,7 @@ import release from '../deployment/asset-release.json';
 import { pathToFileURL } from 'node:url';
 import { loadEnv } from 'vite';
 
-export const APP_BUDGET = 100 * 1024 * 1024; // Project budget, not Vercel's Git deployment limit.
+export const APP_BUDGET = 100 * 1024 * 1024;
 export function assetVersion(value = process.env.ASSET_VERSION) {
   const version = value || release.assetVersion;
   if (!/^[a-f0-9]{40}$/.test(version)) throw new Error('ASSET_VERSION must be an immutable release ID (40 hex characters).');
@@ -15,7 +15,7 @@ export function assetVersion(value = process.env.ASSET_VERSION) {
 export const publishedAssetUrl = release.baseUrl;
 export function externalAssetUrl(value: string | undefined, required = false) {
   if (!value?.trim()) {
-    if (required) throw new Error('Vercel builds require VITE_ASSET_BASE_URL. Publish public/generated to an external CDN first; see docs/hosting.md. Refusing to copy the multi-GB world assets into this deployment.');
+    if (required) throw new Error('Production builds require VITE_ASSET_BASE_URL. Publish public/generated to an external CDN first; see docs/hosting.md. Refusing to copy the multi-GB world assets into this deployment.');
     return undefined;
   }
   const url = new URL(value.trim());
@@ -37,8 +37,8 @@ export async function inventory(directory: string): Promise<{ files: number; byt
 }
 export async function checkAppOutput(directory: string) {
   const size = await inventory(directory);
-  if (size.bytes > APP_BUDGET) throw new Error(`Vercel output exceeds the project's 100 MiB budget (${(size.bytes / 1024 ** 2).toFixed(1)} MiB). Keep generated world assets on the external CDN.`);
-  try { await stat(join(directory, 'generated')); throw new Error('Generated assets leaked into the Vercel output.'); }
+  if (size.bytes > APP_BUDGET) throw new Error(`App output exceeds the project's 100 MiB budget (${(size.bytes / 1024 ** 2).toFixed(1)} MiB). Keep generated world assets on the external CDN.`);
+  try { await stat(join(directory, 'generated')); throw new Error('Generated assets leaked into the app output.'); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   for (const file of [
     'index.html','favicon.svg','og-image.png','manifest.webmanifest','sw.js',
@@ -115,10 +115,10 @@ function aws(args: string[]) {
   if (result.status !== 0) throw new Error('R2 upload failed. No application deployment should be promoted yet.');
 }
 async function main() {
-  const env = { ...loadEnv(process.argv.includes('--vercel') ? 'vercel' : 'production', process.cwd(), ''), ...process.env }, action = process.argv[2];
+  const env = { ...loadEnv('production', process.cwd(), ''), ...process.env }, action = process.argv[2];
   if (action === 'output') {
     const size = await checkAppOutput(resolve(process.argv[3] || 'dist'));
-    console.log(`Vercel output: ${(size.bytes / 1024 ** 2).toFixed(2)} MiB, ${size.files} files; no generated assets.`);
+    console.log(`App output: ${(size.bytes / 1024 ** 2).toFixed(2)} MiB, ${size.files} files; no generated assets.`);
     return;
   }
   if (action === 'verify') {

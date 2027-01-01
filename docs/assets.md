@@ -12,7 +12,7 @@ Asset maintainers can supply these local directories from a separately maintaine
 - `asset-sources/worlds/archives/`: original source world ZIPs.
 - `public/generated/`: converted manifests, atlases, chunks, UI and audio.
 
-Both workspace roots are ignored by Git and Vercel CLI uploads. They must stay outside public Git history, including archive ZIPs. Downloading from the public CDN does not restore the original conversion inputs.
+Both workspace roots are excluded from Git and the Cloudflare deployment. They must stay outside public Git history, including archive ZIPs. Downloading from the public CDN does not restore the original conversion inputs.
 
 The retained conversion commands include `assets`, `weather-assets`, `building-assets`, `particle-assets`, `fluid-assets`, `ui-assets` and `viewer-data`. They require the original input layout above. `npm run test:assets` runs the complete original integration checks against those local workspaces.
 
@@ -25,6 +25,6 @@ Menu resources can be extracted from a supplied offline client with `npm run men
 3. Configure a bucket-scoped AWS CLI profile and the R2 values in `.env.local`. Credentials must never use the `VITE_` prefix.
 4. Inspect `npm run assets:publish -- --dry-run`, then run `npm run assets:publish`. Existing versions are verified rather than overwritten.
 5. Update `deployment/asset-release.json` and regenerate `deployment/asset-checks.json` with `npm run assets:pin`. Only small release metadata and hashes are committed.
-6. Set deployment URL overrides to the new release if used; verify `npm run assets:verify` and `npm run build:vercel`.
+6. Set deployment URL overrides to the new release if used; verify `npm run assets:verify` and `npm run build:cloudflare`.
 
 Application updates reuse the existing release. No generated chunks are committed or re-uploaded for code-only changes.

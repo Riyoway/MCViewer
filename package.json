@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "build:vercel": "tsc --noEmit && tsx scripts/hosting.ts verify --vercel && vite build --mode vercel",
+    "build:cloudflare": "tsc --noEmit && tsx scripts/hosting.ts verify && vite build",
     "hosting:report": "tsx scripts/hosting.ts report",
     "assets:publish": "tsx scripts/hosting.ts publish",
     "assets:verify": "tsx scripts/hosting.ts verify",
