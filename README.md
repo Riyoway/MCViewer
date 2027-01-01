@@ -1,41 +1,35 @@
-# Minecraft World Viewer
+# MCViewer — Minecraft Java Edition World Viewer
 
-A browser-based Minecraft world viewer built with Three.js, TypeScript and Vite.
+[English](README.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)
 
-[Open the viewer](https://mcv.riyo.me/)
+[Open MCViewer](https://mcv.riyo.me/) to explore a Minecraft Java Edition save in 3D on your computer, phone or tablet. Walk through a build, fly over the landscape, edit blocks or invite a friend to join you. You can also start with one of 14 tutorial and Mash-up worlds.
 
-- Explore 14 sample tutorial and Mash-up worlds, or import a Java Edition world ZIP/folder.
-- Load a resource pack alongside an imported world.
-- Walk, sprint, jump, fly, switch perspective, and place or break blocks in creative mode.
-- Phone/tablet touch controls with joystick, D-pad and crosshair modes.
-- Adjust time, weather, view distance, and Legacy Console display gamma.
-- English, Japanese, Simplified Chinese, Traditional Chinese and Korean menus.
+![A first-person view of the Super Mario Mash-up world in MCViewer](docs/screenshots/desktop-gameplay.png)
 
-## Screenshots
+## Open a Minecraft world
 
-### Desktop
-
-| Home screen | Exploring the Super Mario sample world |
+| What you want to do | Where to start |
 | --- | --- |
-| ![Desktop Home screen with the Minecraft World Viewer logo and world selection buttons](docs/screenshots/desktop-home.png) | ![Desktop gameplay overlooking the Mario statue and surrounding sample world](docs/screenshots/desktop-gameplay.png) |
+| Import your own save | **Select World → Add World**. Choose a ZIP or folder, then select **Add World**. |
+| Explore a fresh map | **Sample Worlds**. Choose a map and select **Play Selected World**. |
+| Continue a saved build | **Select World**. Use the thumbnail and creation date to find your copy. |
+| Play with a friend | **Multiplayer**. Choose a fresh sample or an existing save before creating the room. |
 
-### Mobile
+On mobile, start with **Play**. For a Java save, choose the folder containing `level.dat` and `region/*.mca` or a ZIP containing that folder. MCViewer reads the Overworld. Some blocks and block states appear as substitutes. Bedrock `.mcworld` files use a different format.
 
-| Home screen | Touch controls |
-| --- | --- |
-| ![Mobile Home screen with the player preview above the Skin button](docs/screenshots/mobile-home.png) | ![Mobile gameplay approaching a castle with the touch joystick and action buttons visible](docs/screenshots/mobile-gameplay.png) |
+Choose **Resource Pack** to load a pack ZIP with `pack.mcmeta`. You can also enable **Destruction Mode** before entering the world. A fresh multiplayer sample has separate settings from the single-player sample. Selecting an existing save uses that save’s settings and edits.
 
-| Weather and third-person view | Lava-lit interiors |
-| --- | --- |
-| ![Mobile third-person gameplay on a wooden ship in the rain](docs/screenshots/mobile-rain.png) | ![Mobile third-person gameplay in a room lit by lava](docs/screenshots/mobile-lava.png) |
+### Where are my changes saved?
 
-## Playing
+**Save and Quit to Title** adds a new sample copy to **Select World**. Reopen that copy to keep building. Choosing the same map under **Sample Worlds** starts fresh.
+
+MCViewer stores imported worlds, edits and packs in this browser on this site. Your original ZIP or folder stays unchanged. Clearing site data can erase your saves. **Reset World** removes edits from the current copy.
+
+### Play offline
 
 On browsers with an install prompt, open **Options → Install App** from the title screen or use the browser's install command. In Safari on iPhone or iPad, open the Share menu and choose **Add to Home Screen**.
 
 Open the installed app online once to prepare its viewer assets. In **Select World**, imported saves show **Available Offline** when preparation is complete. For a saved sample world, select it and choose **Download for Offline Play** to download its terrain before disconnecting.
-
-Sample Worlds opens a fresh copy each time. **Save and Quit to Title** adds a sample to **Select World**, with a thumbnail of the last world view. Reopen it from that list to continue and use **Save and Quit to Title** to update the save. Imported worlds and resource packs are stored in the browser. **Reset World** removes local edits to the current world.
 
 ### Destruction Mode
 
@@ -65,9 +59,19 @@ The room synchronizes player positions, block edits, time and weather. The host 
 
 Invite links use [PeerServer Cloud](https://peerjs.com/server/cloud) for connection setup by default. If signaling is unavailable, select **Manual connection** before creating a room and exchange the displayed Offer and Answer. Both modes use WebRTC. Networks that block direct connections require a TURN relay, configured through [.env.example](.env.example). [PeerJS discontinued its public TURN relay](https://github.com/orgs/peers/discussions/1172).
 
+## Screenshots
+
+| Home screen | Mobile home screen |
+| --- | --- |
+| ![Desktop Home screen with the Minecraft World Viewer logo and world selection buttons](docs/screenshots/desktop-home.png) | ![Player preview and touch menu](docs/screenshots/mobile-home.png) |
+
+| Touch controls | Third-person view | Lava-lit interiors |
+| --- | --- | --- |
+| ![Walking toward a castle with touch controls](docs/screenshots/mobile-gameplay.png) | ![Standing on a ship in the rain](docs/screenshots/mobile-rain.png) | ![Exploring a room lit by lava](docs/screenshots/mobile-lava.png) |
+
 ## Development
 
-Use Node.js 22.12 or newer.
+MCViewer uses TypeScript, Three.js, WebGL and Vite. Use Node.js 22.12 or newer.
 
 ```sh
 npm ci
@@ -90,14 +94,14 @@ With the development server on port 5180, `npm run test:multiplayer-browser` che
 
 The default tests run without the original asset files or CDN access. They cover source types, movement/collision, skies/clouds, gamma, localization and hosting safeguards. The complete asset integration checks remain available as `npm run test:assets`; they require the separately maintained source and generated asset workspaces. See [asset maintenance](docs/assets.md).
 
-Both local and Vercel builds contain only the app and small runtime menu bundle. They never bundle the multi-GB sample worlds.
+Both local and Cloudflare builds contain only the app and small runtime menu bundle. They never bundle the multi-GB sample worlds.
 
 ```sh
 npm run assets:verify
-npm run build:vercel
+npm run build:cloudflare
 ```
 
-Vercel builds also verify the published CDN release against pinned SHA-256 hashes, including every sample world's spawn data. See [hosting](docs/hosting.md).
+Cloudflare builds also verify the published CDN release against pinned SHA-256 hashes, including every sample world's spawn data. See [hosting](docs/hosting.md).
 
 ## Configuration
 
@@ -111,6 +115,7 @@ Changing source code does not change the asset version. Asset generation inputs 
 | --- | --- |
 | `src/core` | Rendering, controls, movement and audio |
 | `src/minecraft` | Meshing, collision data and creative edits |
+| `src/multiplayer` | WebRTC invitations, world transfer and synchronization |
 | `src/viewer` | World and resource-pack imports |
 | `src/world` | Sky, weather, clouds and particles |
 | `src/ui` | Native-style menus, HUD and languages |

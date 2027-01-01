@@ -1,0 +1,15 @@
+{
+  "name": "mcviewer",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "none"
+  },
+  "routes": [
+    {
+      "pattern": "mcv.riyo.me",
+      "custom_domain": true
+    }
+  ]
+}

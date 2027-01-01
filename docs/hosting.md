@@ -1,8 +1,6 @@
-# Hosting
+# Hosting MCViewer on Cloudflare
 
-The app is a static Vite site on Vercel. The large sample worlds, atlas, in-world audio and weather resources load directly from a dedicated Cloudflare R2 bucket. Vercel does not proxy or copy those files.
-
-The production site is [mcv.riyo.me](https://mcv.riyo.me/). The existing `assets.mcviewer.riyo.me` CDN continues serving the pinned release. The previous site domain remains available because browser-saved worlds, skins and settings belong to their original origin and do not automatically move to a new domain.
+[MCViewer](https://mcv.riyo.me/) serves the Vite build through Cloudflare Workers Static Assets. The browser loads sample worlds, textures, audio and weather data from `assets.mcviewer.riyo.me` on R2. Keep the app on the same HTTPS hostname so existing browser saves, skins and settings remain accessible.
 
 ## Default release
 
@@ -10,13 +8,20 @@ The production site is [mcv.riyo.me](https://mcv.riyo.me/). The existing `assets
 
 `npm run dev` and `npm run build` use the recorded URL by default. `VITE_ASSET_BASE_URL` can override it with a public HTTPS URL ending in a 40-character hexadecimal release ID. URLs containing credentials, query strings or fragments are rejected.
 
-## Vercel
+## Deploy the app
 
-`vercel.json` uses `npm ci`, `npm run build:vercel` and `dist`. The build verifies published assets before compiling. Missing files, mismatched pinned hashes, CORS failures and inappropriate compressed-chunk headers stop deployment.
+The production Worker is `mcviewer`. Workers Builds uses the `main` branch. Use the following commands for a manual deployment from a clean checkout with Wrangler authenticated to the account that owns the domain.
 
-The output contains JavaScript, CSS, HTML, the favicon and the small runtime menu/font/import-data bundle. A 100 MiB project budget rejects oversized output; any `generated/` directory in the build output is rejected. `.vercelignore` also excludes local asset workspaces and caches from CLI source uploads.
+```sh
+npm ci
+npm test
+npm run build:cloudflare
+npx wrangler@4.177.0 deploy
+```
 
-No environment variables are necessary for the default release. Existing Production/Preview overrides can remain if they point to the same recorded release.
+The production build checks the pinned CDN files, CORS and compression headers before compiling. It rejects output over 100 MiB and any `generated/` directory in `dist/`. Wrangler uploads only `dist/`. The default release needs no environment file.
+
+The Worker serves HTML files at their original paths. The build adds a rewrite from `/` to `/index.html` after generating the service worker's cache list. Check both paths, `/sw.js`, `/menu/credits.html` and a sample world after deployment.
 
 ## Cloudflare build challenges
 
@@ -33,9 +38,3 @@ The browser continues using the custom CDN. The fallback verifies the same pinne
 - No credentials in Git or browser-exposed `VITE_*` variables.
 
 See [asset maintenance](assets.md) for optional generation and publishing. Reusing the existing release avoids additional storage per application deployment.
-
-## Usage
-
-This layout keeps the multi-GB assets out of Vercel Deployment Storage and routes their traffic directly to R2. Deployment history still consumes Vercel storage; deleting assets from a new build does not remove older deployments. Review usage and retention in the relevant project dashboard.
-
-Service limits may change; check the official [Vercel Hobby documentation](https://vercel.com/docs/plans/hobby), [Vercel limits](https://vercel.com/docs/limits), [R2 pricing](https://developers.cloudflare.com/r2/pricing/), [R2 public buckets](https://developers.cloudflare.com/r2/buckets/public-buckets/) and [R2 CORS](https://developers.cloudflare.com/r2/buckets/cors/) before changing plans or publishing a new asset version.
