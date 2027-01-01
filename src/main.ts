@@ -108,7 +108,11 @@ async function init() {
   function disposeWorld(){
     destruction?.dispose();destruction=undefined;assets.surface.set([]);
     fragments?.dispose();fragments=undefined;
-    if(world){scene.remove(world.root);world.dispose();world=null;}
+    if(world){
+      scene.remove(world.root);world.dispose();
+      if(!Object.hasOwn(samples,world.name))delete assets.manifest.worlds[world.name];
+      world=null;
+    }
     lastWorldView=undefined;
   }
   const listUrls:string[]=[],mpListUrls:string[]=[];
@@ -129,9 +133,17 @@ async function init() {
       });
     }
   }
-  function destructionOptions(name:string){
+  // Preferences for a new hosted template never inherit a single-player session.
+  // An explicitly selected save keeps its own settings in either mode.
+  function preferenceId(name:string,hosting=mpActive&&mpRole==='host'){
+    return hosting&&Object.hasOwn(samples,name)?'multiplayer:'+name:name;
+  }
+  function recordId(name:string,hosting=mpActive&&mpRole==='host'){
+    return Object.hasOwn(samples,name)?'sample:'+preferenceId(name,hosting):name;
+  }
+  function destructionOptions(name:string,hosting=mpActive&&mpRole==='host'){
     const legacy=legacySample(records.get(name));
-    return readDestruction(name,legacy?readDestruction(legacy):undefined);
+    return readDestruction(preferenceId(name,hosting),legacy?readDestruction(legacy):undefined);
   }
   async function savedSampleProgress(record:SavedWorld|undefined){
     const legacy=legacySample(record);
@@ -145,18 +157,27 @@ async function init() {
     return {edits:current.edits.snapshot(),rubble:fragments?.resting.snapshot()??[],hotbar:hud.inventory.hotbar.slice(),slot:hud.inventory.selected};
   }
   function clearListUrls(urls:string[]){for(const url of urls)URL.revokeObjectURL(url);urls.length=0;}
-  function worldEntries(mode:'samples'|'local',urls:string[]){
-    if(mode==='samples')return Object.entries(samples).map(([id,data])=>({id,name:data.name,version:'Sample Worlds',pack:records.get('sample:'+id)?.pack?.name,icon:assetUrl(`${id}-icon.png`)}));
+  function worldEntries(mode:'samples'|'local',urls:string[],hosting=false){
+    if(mode==='samples')return Object.entries(samples).map(([id,data])=>({id,name:data.name,version:'Sample Worlds',created:'',pack:records.get(recordId(id,hosting))?.pack?.name,icon:assetUrl(`${id}-icon.png`)}));
+    const date=new Intl.DateTimeFormat(locale(),{dateStyle:'short',timeStyle:'medium'});
     return [...records.values()].filter(isSavedWorld).map(record=>{
       const icon=record.icon?URL.createObjectURL(record.icon):record.sample?assetUrl(`${record.sample}-icon.png`):`${import.meta.env.BASE_URL}menu/dirt.png`;
       if(record.icon)urls.push(icon);
-      return {id:record.id,name:record.name,version:record.version??(record.sample?'Sample Worlds':'Java Edition'),pack:record.pack?.name,icon};
+      return {id:record.id,name:record.name,version:record.sample?'Your Worlds':record.version??'Java Edition',created:record.added?date.format(record.added):'',pack:record.pack?.name,icon};
     });
   }
   function renderWorldList(list:HTMLElement,entries:ReturnType<typeof worldEntries>,onSelect:(id:string)=>void,onOpen?:()=>void){
     list.replaceChildren();
     for(const entry of entries){const button=document.createElement('button'),image=document.createElement('img'),info=document.createElement('div');button.className='world-entry';button.dataset.world=entry.id;button.setAttribute('role','option');image.src=entry.icon;image.alt='';info.className='world-info';
-      for(const [text,style,localized] of [[entry.name,'',false],[entry.version,'world-details',entry.version==='Sample Worlds'||entry.version==='1.12 or earlier'],[entry.pack??'Creative Mode','world-details',!entry.pack]] as const){const line=document.createElement('p');if(localized)setText(line,text);else setLiteral(line,text);line.className=style;info.append(line);}button.append(image,info);button.onclick=()=>onSelect(entry.id);if(onOpen)button.ondblclick=onOpen;list.append(button);}
+      const version=['Sample Worlds','Your Worlds','1.12 or earlier'].includes(entry.version)?t(entry.version):entry.version;
+      const details=entry.created?`${version} · ${entry.created}`:version;
+      for(const [index,text] of [entry.name,details,entry.pack??t('Creative Mode')].entries()){
+        const line=document.createElement('p');
+        setLiteral(line,text);
+        if(index)line.className='world-details';
+        info.append(line);
+      }
+      button.append(image,info);button.onclick=()=>onSelect(entry.id);if(onOpen)button.ondblclick=onOpen;list.append(button);}
     if(!entries.length){const empty=document.createElement('p');empty.className='empty-worlds';setText(empty,'No worlds found');list.append(empty);}
   }
   function markWorldSelection(list:HTMLElement,id:string){
@@ -172,7 +193,7 @@ async function init() {
   }
   function selectEntry(id:string){
     selected=id;markWorldSelection($('maps'),id);enter.disabled=!id;$<HTMLButtonElement>('delete-world').disabled=!id||listMode==='samples';
-    mode.disabled=!id;mode.checked=!!id&&destructionOptions(id).enabled;refreshOptions();
+    $<HTMLButtonElement>('map-pack').disabled=mode.disabled=!id;mode.checked=!!id&&destructionOptions(id).enabled;refreshOptions();
     refreshOfflineControls();
   }
   const offlineControls=$('offline-world-controls');
@@ -180,6 +201,7 @@ async function init() {
   const downloadButton=$<HTMLButtonElement>('download-world-offline');
   let offlineCheck=0,failedOfflineSample:string|undefined;
   let offlineDownload:{sample:string;controller:AbortController;percent:number}|undefined;
+  const sampleTheme=(sample?:string)=>sample?samples[sample]?.theme??(sample.startsWith('tutorial')?'vanilla':sample):'vanilla';
   const sampleFor=(id:string)=>Object.hasOwn(samples,id)?id:records.get(id)?.sample;
   function refreshOfflineControls(){
     const token=++offlineCheck;
@@ -249,22 +271,30 @@ async function init() {
   mode.addEventListener('input',()=>{
     if(selected)saveDestruction(selected,{...destructionOptions(selected),enabled:mode.checked});
   });
+  const mpMode=$<HTMLInputElement>('mp-destruction');
+  mpMode.addEventListener('input',()=>{
+    if(mpWorld)saveDestruction(preferenceId(mpWorld,true),{...destructionOptions(mpWorld,true),enabled:mpMode.checked});
+  });
   const mpWorldList=$('mp-world-list');
   let mpWorld='',mpWorldRefresh:Promise<void>|undefined;
   function syncMpWorld(){
-    const candidate=mpWorld||selected||'tutorial';
+    const candidate=mpWorld||'tutorial';
     const record=records.get(candidate);
     if(Object.hasOwn(samples,candidate)||record&&isSavedWorld(record))mpWorld=candidate;
     else mpWorld=Object.keys(samples)[0]??[...records.values()].find(isSavedWorld)?.id??'';
+    setText($('mp-world-label'),mpWorld?(Object.hasOwn(samples,mpWorld)?'Sample Worlds':'Your Worlds'):'World');
     if(mpWorld)setLiteral($('mp-world'),worldLabel(mpWorld));else setText($('mp-world'),'Select World');
-    $<HTMLButtonElement>('create-room').disabled=!mpWorld;
+    $<HTMLButtonElement>('create-room').disabled=$<HTMLButtonElement>('mp-pack').disabled=mpMode.disabled=!mpWorld;
+    mpMode.checked=!!mpWorld&&destructionOptions(mpWorld,true).enabled;
+    refreshOptions();
   }
   function openMultiplayer(){
     entered=false;$('room-error').hidden=true;syncMpWorld();menu('multiplayer-menu');
     mpWorldRefresh=store.list().then(saved=>{
       if(ui!=='multiplayer-menu')return;
-      cacheWorldRecords(saved);syncMpWorld();
-    }).catch(()=>{/* Keep the in-memory world list when storage is unavailable. */});
+      cacheWorldRecords(saved);
+    }).catch(()=>{/* Keep the in-memory world list when storage is unavailable. */})
+      .finally(()=>{if(ui==='multiplayer-menu')syncMpWorld();});
   }
   function closeMpWorldPicker(){clearListUrls(mpListUrls);mpWorldList.replaceChildren();menu('multiplayer-menu');$('mp-world').focus();}
   function focusMpWorld(options:HTMLButtonElement[],active:HTMLButtonElement){
@@ -274,7 +304,7 @@ async function init() {
   $('mp-world').onclick=()=>void (async()=>{
     await mpWorldRefresh;
     if(ui!=='multiplayer-menu')return;
-    const entries=[...worldEntries('samples',mpListUrls),...worldEntries('local',mpListUrls)];
+    const entries=[...worldEntries('samples',mpListUrls,true),...worldEntries('local',mpListUrls)];
     renderWorldList(mpWorldList,entries,id=>{mpWorld=id;syncMpWorld();closeMpWorldPicker();});
     markWorldSelection(mpWorldList,mpWorld);menu('mp-world-menu');
     const options=[...mpWorldList.querySelectorAll<HTMLButtonElement>('[data-world]')],active=options.find(option=>option.dataset.world===mpWorld)??options[0];
@@ -334,7 +364,7 @@ async function init() {
   };
   const worldLabel=(id:string)=>samples[id]?.name??records.get(id)?.name??id;
   $('create-room').onclick=()=>void (async()=>{
-    if(mpActive||!mpWorld)return;
+    if(mpActive||!mpWorld||ui!=='multiplayer-menu')return;
     if(!window.isSecureContext||typeof RTCPeerConnection==='undefined'){showRoomError('WebRTC requires a supported browser and HTTPS.');return;}
     const worldId = mpWorld;
     $('room-error').hidden=true;
@@ -549,7 +579,7 @@ async function init() {
     disposeWorld();
     audio.select('menu');
     document.exitPointerLock?.();
-    showRoomError(messageKey);menu('multiplayer-menu');
+    syncMpWorld();showRoomError(messageKey);menu('multiplayer-menu');
   };
   // World handshake: the host announces its world on channel open; the
   // guest gates on the announcement (local match or 100% transfer before
@@ -747,13 +777,24 @@ async function init() {
   };
   $('home-worlds').onclick=()=>{entered=false;menu('map-menu');void refreshList('local');};$('home-samples').onclick=()=>{entered=false;menu('map-menu');void refreshList('samples');};
   $('switch-worlds').onclick=()=>void refreshList(listMode==='samples'?'local':'samples');$('worlds-back').onclick=()=>menu('home-menu');
-  $('add-world').onclick=()=>{importMode.checked=false;refreshOptions();menu('add-menu');$<HTMLInputElement>('world-name').focus();};$('cancel-import').onclick=()=>menu('map-menu');
+  function resetImport(){
+    importFiles=[];importPack=undefined;importMode.checked=false;defaultWorldName=true;
+    for(const id of ['world-zip','world-folder','import-pack-file'])$<HTMLInputElement>(id).value='';
+    $<HTMLInputElement>('world-name').value=t('New World');
+    setText($('world-file-name'),'None selected');setText($('import-pack-name'),'Default');
+    $<HTMLButtonElement>('confirm-import').disabled=true;
+  }
+  $('add-world').onclick=()=>{resetImport();refreshOptions();menu('add-menu');$<HTMLInputElement>('world-name').focus();};$('cancel-import').onclick=()=>menu('map-menu');
   $('pick-world').onclick=()=>$('world-zip').click();$('pick-folder').onclick=()=>$('world-folder').click();$('pick-import-pack').onclick=()=>$('import-pack-file').click();
   for(const id of ['world-zip','world-folder'])$(id).onchange=()=>{const files=[...($<HTMLInputElement>(id).files??[])];importFiles=files.map(file=>({name:file.webkitRelativePath||file.name,blob:file}));if(files[0])setLiteral($('world-file-name'),id==='world-folder'?files[0].webkitRelativePath.split('/')[0]:files[0].name);else setText($('world-file-name'),'None selected');if(files[0])defaultWorldName=false;if(files[0])$<HTMLInputElement>('world-name').value=(id==='world-folder'?files[0].webkitRelativePath.split('/')[0]:files[0].name.replace(/\.zip$/i,''));$<HTMLButtonElement>('confirm-import').disabled=!importFiles.length;};
   $('import-pack-file').onchange=()=>{const file=$<HTMLInputElement>('import-pack-file').files?.[0];importPack=file?{name:file.name,blob:file}:undefined;if(file)setLiteral($('import-pack-name'),file.name);else setText($('import-pack-name'),'Default');};$('clear-import-pack').onclick=()=>{importPack=undefined;$<HTMLInputElement>('import-pack-file').value='';setText($('import-pack-name'),'Default');};
   $('confirm-import').onclick=()=>void (async()=>{captureLoading();const record:SavedWorld={id:'local:'+crypto.randomUUID(),name:$<HTMLInputElement>('world-name').value.trim()||t('New World'),added:Date.now(),files:importFiles.slice(),pack:importPack};records.set(record.id,record);selected=record.id;
     saveDestruction(record.id,{enabled:importMode.checked,radius:defaultBlastRadius,fireInterval:defaultFireInterval});
-    const opened=await choose(record.id);if(!opened){saveDestruction(record.id);records.delete(record.id);return;}record.manifest=opened.data;await store.put(record);importFiles=[];importPack=undefined;$<HTMLButtonElement>('confirm-import').disabled=true;if(world===opened)play();})().catch(report);
+    const opened=await choose(record.id);
+    if(!opened){saveDestruction(record.id);records.delete(record.id);return;}
+    try{await store.put(record);}
+    catch(cause){saveDestruction(record.id);records.delete(record.id);report(cause);if(world===opened){worldReady=false;disposeWorld();document.exitPointerLock?.();returnFromLoading();}return;}
+    resetImport();if(world===opened)play();})().catch(report);
   $('delete-world').onclick=()=>{if(!selected||listMode==='samples')return;setLiteral($('delete-map-name'),records.get(selected)?.name??'');menu('delete-menu');};
   $('cancel-delete').onclick=()=>menu('map-menu');
   $('confirm-delete').onclick=()=>void (async()=>{
@@ -769,13 +810,48 @@ async function init() {
     }
     menu('map-menu');await refreshList();
   })().catch(report);
-  const openPack=()=>{packReturn=ui;menu('pack-menu');const record=records.get(samples[selected]?'sample:'+selected:selected);if(record?.pack)setLiteral($('active-pack-name'),record.pack.name);else if(samples[selected])setText($('active-pack-name'),'{name} (Included)',{name:samples[selected].name});else setText($('active-pack-name'),'Default');setText($('pack-status'),selected?'':'Select a world first.');$<HTMLButtonElement>('pick-active-pack').disabled=$<HTMLButtonElement>('default-active-pack').disabled=!selected;};
+  let packWorld='',packBusy=false;
+  function displayPack(pack?:LocalFile){
+    const sample=sampleFor(packWorld);
+    if(pack)setLiteral($('active-pack-name'),pack.name);
+    else if(sample)setText($('active-pack-name'),'{name} (Included)',{name:samples[sample].name});
+    else setText($('active-pack-name'),'Default');
+  }
+  function openPack(){
+    packReturn=ui;
+    packWorld=ui==='multiplayer-menu'?mpWorld:selected;
+    displayPack(records.get(recordId(packWorld,ui==='multiplayer-menu'))?.pack);
+    setLiteral($('pack-status'),worldLabel(packWorld));
+    menu('pack-menu');
+  }
+  $('map-pack').onclick=openPack;$('mp-pack').onclick=openPack;
   $('settings-pack').onclick=openPack;$('pause-pack').onclick=openPack;$('pack-back').onclick=()=>menu(packReturn);$('pick-active-pack').onclick=()=>$('active-pack-file').click();
   async function changePack(pack?:LocalFile){
-    if(!selected)return;
-    const sample=samples[selected],id=sample?'sample:'+selected:selected;
-    const record=records.get(id)??(sample?{id,name:sample.name,added:Date.now(),files:[],sample:selected}:undefined);
+    if(!packWorld||packBusy)return;
+    const hosting=packReturn==='multiplayer-menu';
+    const sample=samples[packWorld],id=recordId(packWorld,hosting);
+    const record=records.get(id)??(sample?{id,name:sample.name,added:Date.now(),files:[],sample:packWorld}:undefined);
     if(!record)return;
+    if(hosting||packReturn==='map-menu'){
+      packBusy=true;
+      const buttons=$('pack-menu').querySelectorAll('button');
+      buttons.forEach(button=>button.disabled=true);
+      try{
+        if(pack){
+          const base=sampleFor(packWorld);
+          await materialQueue.catch(()=>{});
+          try{await resourcePack.apply(pack,message=>setMessage($('pack-status'),message),sampleTheme(base));}
+          finally{resourcePack.reset();}
+        }
+        const updated={...record,pack};
+        if(sample&&!pack){await store.delete(id);records.delete(id);}
+        else{await store.put(updated);records.set(id,updated);}
+        displayPack(pack);setLiteral($('pack-status'),worldLabel(packWorld));
+        if(!hosting)await refreshList();
+      }catch(cause){setMessage($('pack-status'),cause instanceof Error?cause.message:String(cause));}
+      finally{packBusy=false;buttons.forEach(button=>button.disabled=false);}
+      return;
+    }
     const old=record.pack;record.pack=pack;records.set(id,record);
     const position=player?[...player.position]:undefined,yaw=player?.yaw,pitch=player?.pitch,returnEntered=entered;
     const progress=world?.name===selected&&record.sample?sampleProgress(world):undefined;
@@ -783,10 +859,10 @@ async function init() {
     if(!opened){record.pack=old;return;}
     if(position&&returnEntered&&player){player.position.splice(0,3,...position);player.yaw=yaw!;player.pitch=pitch!;player.update(0);}
     entered=returnEntered;await store.put(record);
-    if(pack)setLiteral($('active-pack-name'),pack.name);else setText($('active-pack-name'),'Default');
+    displayPack(pack);
     menu('pack-menu');
   }
-  $('active-pack-file').onchange=()=>{const file=$<HTMLInputElement>('active-pack-file').files?.[0];if(file)void changePack({name:file.name,blob:file}).catch(report);};$('default-active-pack').onclick=()=>void changePack().catch(report);
+  $('active-pack-file').onchange=()=>{const file=$<HTMLInputElement>('active-pack-file').files?.[0];$<HTMLInputElement>('active-pack-file').value='';if(file)void changePack({name:file.name,blob:file}).catch(report);};$('default-active-pack').onclick=()=>void changePack().catch(report);
   await sky.load();scene.add(sky.root,model.root,weather.root,remoteRoot);model.root.visible=false;
   const resize=()=>{const height=config.resolution?Math.min(innerHeight,config.resolution):innerHeight,width=Math.floor(height*innerWidth/innerHeight);renderer.setSize(width,height,false);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();document.documentElement.style.setProperty('--menu-scale',String(Math.max(1,Math.min(4,Math.floor(innerWidth/320),Math.floor(innerHeight/240)))));};
   window.addEventListener('resize',resize);
@@ -833,7 +909,7 @@ async function init() {
     const intervalChanged=nextInterval!==destruction.fireInterval;
     destruction.radius=nextRadius;
     destruction.fireInterval=nextInterval;
-    saveDestruction(world.name,{enabled:true,radius:nextRadius,fireInterval:nextInterval});
+    saveDestruction(preferenceId(world.name),{enabled:true,radius:nextRadius,fireInterval:nextInterval});
     if(mpActive)try{
       if(radiusChanged)sendMp(JSON.stringify({kind:'blast-radius',radius:nextRadius}));
       if(intervalChanged)sendMp(JSON.stringify({kind:'fire-interval',fireInterval:nextInterval}));
@@ -875,7 +951,7 @@ async function init() {
     sky.cycle=config.cycle&&!guest;sky.minutes=config.minutes;sky.clouds=config.clouds;
     hud.setLegacy(config.legacy);
     if(!guest)weather.setMode(config.weather);weather.intensity=config.weatherIntensity/100;weather.cycle=config.weatherCycle&&!guest;weather.minutes=config.weatherMinutes;
-    for(const id of ['reset-map','settings-pack','pause-pack'])$<HTMLButtonElement>(id).disabled=mpActive;
+    for(const id of ['reset-map','pause-pack'])$<HTMLButtonElement>(id).disabled=mpActive;
     $<HTMLButtonElement>('pause-room').hidden=!(mpActive&&mpRole==='host'&&mpAutomatic);
     const timeWeather=document.querySelector<HTMLButtonElement>('[data-submenu="world-settings-menu"]');if(timeWeather)timeWeather.disabled=guest;
     audio.setVolume(config.volume/100);audio.setEffectVolume(config.effects/100);if(world)world.radius=config.view;
@@ -897,7 +973,7 @@ async function init() {
   refreshLanguages();
   const openLanguage=()=>{languageReturn=ui;menu('language-menu');document.querySelector<HTMLButtonElement>('.language-entry.selected')?.focus();};
   $('home-language').onclick=openLanguage;$('settings-language').onclick=openLanguage;$('language-back').onclick=()=>{menu(languageReturn);$(languageReturn==='home-menu'?'home-language':'settings-language').focus();};
-  const settings=()=>{settingsReturn=ui;menu('settings-menu');refreshDestruction();$('settings-back').focus();void audio.start().catch(cause=>report(`Unable to play audio: ${cause}`));};
+  const settings=()=>{settingsReturn=ui;$<HTMLButtonElement>('settings-pack').disabled=!worldReady||mpActive;menu('settings-menu');refreshDestruction();$('settings-back').focus();void audio.start().catch(cause=>report(`Unable to play audio: ${cause}`));};
   $('home-settings').addEventListener('click',settings);$('pause-settings').addEventListener('click',settings);$('settings-back').addEventListener('click',()=>{menu(settingsReturn);$(settingsReturn==='home-menu'?'home-settings':'pause-settings').focus();});
   const spawn=()=>{if(!player||!world)return;player.stop();player.position.splice(0,3,...world.data.spawn);player.yaw=Math.PI-world.data.yaw*Math.PI/180;player.pitch=0;player.movement.flying=false;player.movement.grounded=false;while(player.collision.overlaps(...player.position)&&player.position[1]<world.data.bounds.max[1])player.position[1]++;player.update(0);presence?.snapNextPose();};
   async function choose(name:string,progress?:SampleProgress) {
@@ -905,9 +981,9 @@ async function init() {
     worldReady=false;player?.stop();controls.reset();debris.clear();held.clear();presence?.clear();audio.weather([],camera,false);pendingImport?.dispose();pendingImport=undefined;disposeWorld();
     let imported:ImportResult|undefined,source:ImportedWorld|undefined;
     try {
-      const fresh=Object.hasOwn(samples,name),record=records.get(fresh?'sample:'+name:name);
+      const fresh=Object.hasOwn(samples,name),record=records.get(recordId(name));
       const sampleId=fresh?name:record?.sample,template=sampleId?samples[sampleId]:undefined;
-      const theme=template?.theme??(sampleId&&!sampleId.startsWith('tutorial')?sampleId:'vanilla');
+      const theme=sampleTheme(sampleId);
       let pack:Awaited<ReturnType<ResourcePack['apply']>>|undefined;
       const materials=materialQueue.catch(()=>{}).then(async()=>{if(token!==request)return;resourcePack.reset();if(record?.pack&&!mpGuestEdits)return resourcePack.apply(record.pack,message=>{if(token===request)setMessage(loading,message);},theme);});materialQueue=materials;pack=await materials;
       if(token!==request)return;
@@ -949,7 +1025,7 @@ async function init() {
       return current;
     }catch(cause){
       if(pendingImport===source){pendingImport?.dispose();pendingImport=undefined;}
-      if(token===request){disposeWorld();document.exitPointerLock?.();quitMpSession();report(cause);menu('map-menu');void refreshList();}
+      if(token===request){disposeWorld();document.exitPointerLock?.();report(cause);returnFromLoading();}
     }
   }
   function captureLoading(){if(touch?.enabled||touchDevice())return;const token=request+1;void lockPointer(canvas).then(()=>{if(token!==request)document.exitPointerLock?.();}).catch(()=>{/* The canvas click can retry if this browser requires another gesture. */});}
@@ -979,7 +1055,13 @@ async function init() {
   const play=()=>{if(!player||!worldReady)return;if(mpGate&&!mpGate.canPlay)return;entered=true;menu('playing');document.body.classList.add('playing');document.body.classList.remove('pause-background');$('hud').hidden=false;$('menus').inert=true;hud.hide();canvas.focus({preventScroll:true});setText($('resume'),'Back to World');if(!touch?.enabled&&!player.locked)void player.lock().catch(()=>{/* Keep the world visible; a canvas click retries pointer lock. */});void audio.start().catch(report);};
   enter.addEventListener('click',()=>void openSelected());$('resume').addEventListener('click',play);
   $('pause-room').onclick=()=>{showRoom(mpNonce,worldLabel(mpHostedId));if(mpAnnounced)setText($('room-status'),'World ready');updateInviteStatus();};
-  const cancelLoading=()=>{request++;document.exitPointerLock?.();pendingImport?.dispose();pendingImport=undefined;quitMpSession();worldReady=false;disposeWorld();entered=false;menu('map-menu');void refreshList();};$('cancel-loading').onclick=cancelLoading;
+  function returnFromLoading(){
+    const multiplayer=mpActive;
+    quitMpSession();
+    if(multiplayer)openMultiplayer();
+    else{menu('map-menu');void refreshList();}
+  }
+  const cancelLoading=()=>{request++;document.exitPointerLock?.();pendingImport?.dispose();pendingImport=undefined;worldReady=false;disposeWorld();entered=false;returnFromLoading();};$('cancel-loading').onclick=cancelLoading;
   $('respawn').addEventListener('click',()=>{spawn();play();});
   $('reset-map').addEventListener('click',()=>{if(!worldReady||!world)return;setLiteral($('reset-map-name'),world.data.name);menu('reset-menu');$('cancel-reset').focus();});
   const cancelReset=()=>{menu('pause-menu');$('reset-map').focus();};
@@ -1026,7 +1108,7 @@ async function init() {
       setText(quitButton,'Saving World...');
       try{
         const name=current.name,template=samples[name];
-        const record:SavedWorld|undefined=template?{id:'local:'+crypto.randomUUID(),name:template.name,added:Date.now(),files:[],sample:name,pack:records.get('sample:'+name)?.pack}:records.get(name);
+        const record:SavedWorld|undefined=template?{id:'local:'+crypto.randomUUID(),name:template.name,added:Date.now(),files:[],sample:name,pack:records.get(recordId(name))?.pack}:records.get(name);
         if(!record)throw new Error('Saved world not found');
         const progress=record.sample?sampleProgress(current):undefined;
         if(!progress){fragments?.flush();current.edits.flush();}
@@ -1120,7 +1202,7 @@ async function init() {
     else if(event.code==='Escape'&&ui==='skin-menu')menu(skinReturn);
     else if(event.code==='Escape'&&ui==='language-menu')menu(languageReturn);
     else if(event.code==='Escape'&&ui==='reset-menu')cancelReset();
-    else if(event.code==='Escape'){if(ui==='loading-menu')cancelLoading();else if(ui==='pack-menu')menu(packReturn);else if(ui==='map-menu')menu('home-menu');else if(ui==='multiplayer-menu')menu('home-menu');else if(ui==='mp-world-menu')closeMpWorldPicker();else if(ui==='room-menu')$('room-back').click();else if(ui==='add-menu'||ui==='delete-menu')menu('map-menu');else if(ui.endsWith('-menu')&&ui!=='home-menu'&&ui!=='pause-menu')menu('settings-menu');}
+    else if(event.code==='Escape'){if(ui==='loading-menu')cancelLoading();else if(ui==='pack-menu'){if(!packBusy)menu(packReturn);}else if(ui==='map-menu')menu('home-menu');else if(ui==='multiplayer-menu')menu('home-menu');else if(ui==='mp-world-menu')closeMpWorldPicker();else if(ui==='room-menu')$('room-back').click();else if(ui==='add-menu'||ui==='delete-menu')menu('map-menu');else if(ui.endsWith('-menu')&&ui!=='home-menu'&&ui!=='pause-menu')menu('settings-menu');}
     else if(ui==='map-menu'&&event.target instanceof HTMLElement&&!event.target.closest('input,select')){const buttons=[...$('maps').querySelectorAll<HTMLButtonElement>('[data-world]')];if(event.code==='ArrowDown'||event.code==='ArrowUp'){event.preventDefault();const index=buttons.findIndex(b=>b.dataset.world===selected),next=buttons[Math.max(0,Math.min(buttons.length-1,index+(event.code==='ArrowDown'?1:-1)))];if(next){selectEntry(next.dataset.world!);next.focus();next.scrollIntoView({block:'nearest'});}}else if(event.code==='Enter'&&selected&&!event.target.closest('.list-actions'))void openSelected();}
   });
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();pause();report('Rendering was interrupted. Please reload the page.');});

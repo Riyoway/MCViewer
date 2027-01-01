@@ -20,12 +20,21 @@ export class Voxels {
   origins(): Vec3[] { return [...this.chunks.keys()].map(k => k.split(',').map(Number).map(n => n * CHUNK) as Vec3); }
 }
 
-export function encodeColumn(voxels:Voxels,origins:Vec3[],lighting?:(x:number,y:number,z:number)=>number):ArrayBuffer {
+export function encodeColumn(voxels:Voxels,origins:Vec3[],lighting?:Voxels|((x:number,y:number,z:number)=>number)):ArrayBuffer {
   const buffer=new ArrayBuffer(8+origins.length*(lighting?12292:8196)),header=new Uint32Array(buffer,0,2);header.set([lighting?0x564f5832:0x564f5831,origins.length]);
   let offset=8;
   for(const [x,y,z] of origins) {
     new Int32Array(buffer,offset,1)[0]=y;offset+=4;const cells=voxels.chunks.get(`${x/16},${y/16},${z/16}`);if(cells)new Uint16Array(buffer,offset,4096).set(cells);offset+=8192;
-    if(lighting){const values=new Uint8Array(buffer,offset,4096);for(let i=0;i<4096;i++)values[i]=lighting(x+(i&15),y+(i>>8),z+((i>>4)&15));offset+=4096;}
+    if(lighting){
+      const values=new Uint8Array(buffer,offset,4096);
+      if(typeof lighting==='function'){
+        for(let i=0;i<4096;i++)values[i]=lighting(x+(i&15),y+(i>>8),z+((i>>4)&15));
+      }else{
+        const section=lighting.chunks.get(`${x/16},${y/16},${z/16}`);
+        if(section)values.set(section);else values.fill(240);
+      }
+      offset+=4096;
+    }
   }
   return buffer;
 }

@@ -90,7 +90,23 @@ async function paintView(page,color){
     assert.equal(save.count,1);
     await checkIcon(save,[36,90,158]);
 
+    await page.locator('#home-multiplayer').tap();
+    await page.locator('#mp-world').tap();
+    const active=page.locator('#mp-world-list [aria-selected=true]');
+    assert.equal(await active.getAttribute('data-world'),'tutorial','Hosting starts from a clean template after a single-player save');
+    const saved=page.locator(`#mp-world-list [data-world="${save.id}"]`);
+    assert.notEqual(await saved.innerText(),await active.innerText());
+    await active.tap();
+    await page.locator('label:has(#mp-destruction)').tap();
+    await page.locator('#mp-world').tap();
+    await saved.tap();
+    assert.equal(await page.isChecked('#mp-destruction'),false);
+    await page.locator('#mp-world').tap();
+    await page.locator('#mp-world-list [data-world="tutorial"]').tap();
+    assert.equal(await page.isChecked('#mp-destruction'),true);
+    await page.locator('#multiplayer-back').tap();
     await startSample(page);
+    assert.equal(await page.evaluate(()=>!!mcViewer.destruction),false);
     assert.equal(await page.evaluate(({position})=>mcViewer.world.voxels.get(...position),edit),edit.id,'Sample Worlds always opens the template');
     await page.reload();await ready(page);
     await page.locator('#home-worlds').tap();

@@ -26,6 +26,9 @@ export class World {
   readonly blockChanges=new Set<(positions:readonly Vec3[])=>void>();
   private loaded=new Map<string,Column>();private pending=new Map<string,Promise<void>>();
   private columns=new Map<string,WorldManifest['chunks'][number]>();private center:Vec3=[0,0,0];private disposed=false;
+  private nearbyCache?:{x:number;z:number;radius:number;keys:string[]};
+  private surfaceHeights:Float64Array;
+  private doors=new Set<number>();
   private controller=new AbortController();
   private doorMeshes=new Map<string,Mesh>();private doorGeometry=new Map<string,Mesh>();
   readonly edits:EditStore;readonly building:Building;private terrainTiles=new Set<number>();private dirty=new Set<string>();
@@ -35,7 +38,11 @@ export class World {
     this.data=assets.manifest.worlds[name];if(!this.data)throw new Error(`No worlds found: ${name}`);
     this.collision=new Collision(this.voxels,assets.manifest.blocks);
     this.edits=edits;this.building=new Building(this.voxels,assets.manifest,this.data.theme??(name.startsWith('tutorial')?'vanilla':name),p=>this.validPosition(p));
-    for(const block of assets.manifest.blocks)if(block){for(const tile of [...block.tiles,...block.fluidTiles??[]])this.terrainTiles.add(tile);for(const element of block.elements)for(const face of Object.values(element.faces))if(face)this.terrainTiles.add(face.tile);}
+    this.surfaceHeights=new Float64Array(assets.manifest.blocks.length).fill(-1);
+    for(const [id,block] of assets.manifest.blocks.entries())if(block){
+      if(block.solid||block.fluid)this.surfaceHeights[id]=block.fluid?1:Math.max(0,...block.collision.map(box=>box.to[1]));
+      if(block.name.endsWith('door'))this.doors.add(id);
+      for(const tile of [...block.tiles,...block.fluidTiles??[]])this.terrainTiles.add(tile);for(const element of block.elements)for(const face of Object.values(element.faces))if(face)this.terrainTiles.add(face.tile);}
     for(const column of this.data.chunks)this.columns.set(`${column.origin[0]/16},${column.origin[2]/16}`,column);
     this.collision.loaded=(x,z)=>this.loaded.has(`${Math.floor(x/16)},${Math.floor(z/16)}`);
     if(typeof Worker!=='undefined'){
@@ -51,9 +58,16 @@ export class World {
     catch(error){this.error=String(error);this.controller.abort();throw error;}
   }
   private nearby(radius:number):string[] {
-    const x=Math.floor(this.center[0]/16),z=Math.floor(this.center[2]/16),keys:string[]=[];
-    for(let dz=-radius;dz<=radius;dz++)for(let dx=-radius;dx<=radius;dx++)if(dx*dx+dz*dz<=(radius+.5)**2&&this.columns.has(`${x+dx},${z+dz}`))keys.push(`${x+dx},${z+dz}`);
-    return keys.sort((a,b)=>{const A=a.split(',').map(Number),B=b.split(',').map(Number);return (A[0]-x)**2+(A[1]-z)**2-(B[0]-x)**2-(B[1]-z)**2;});
+    const x=Math.floor(this.center[0]/16),z=Math.floor(this.center[2]/16),cached=this.nearbyCache;
+    if(cached&&cached.x===x&&cached.z===z&&cached.radius===radius)return cached.keys;
+    const nearby:{key:string;distance:number}[]=[];
+    for(let dz=-radius;dz<=radius;dz++)for(let dx=-radius;dx<=radius;dx++){
+      const distance=dx*dx+dz*dz,key=`${x+dx},${z+dz}`;
+      if(distance<=(radius+.5)**2&&this.columns.has(key))nearby.push({key,distance});
+    }
+    const keys=nearby.sort((a,b)=>a.distance-b.distance).map(entry=>entry.key);
+    this.nearbyCache={x,z,radius,keys};
+    return keys;
   }
   private load(key:string):Promise<void> {
     if(this.loaded.has(key))return Promise.resolve();if(this.pending.has(key))return this.pending.get(key)!;
@@ -65,12 +79,12 @@ export class World {
       const bases:Column['bases']=[];
       decodeMeshes(meshBuffer).forEach((data,i)=>{if(data.indices.length){const mesh=this.assets.mesh(data,i===1);group.add(mesh);bases.push({mesh,data,transparent:i===1});}});
       const edited=this.edits.apply(column.origin[0]/16,column.origin[2]/16,this.building.theme,this.assets.manifest,(p,id)=>this.voxels.set(...p,id),p=>this.voxels.get(...p));
-      for(const chunkKey of this.voxels.chunks.keys())if(chunkKey.startsWith(`${column.origin[0]/16},`)&&chunkKey.endsWith(`,${column.origin[2]/16}`)&&!keys.includes(chunkKey))keys.push(chunkKey);
+      if(edited)for(const chunkKey of this.voxels.chunks.keys())if(chunkKey.startsWith(`${column.origin[0]/16},`)&&chunkKey.endsWith(`,${column.origin[2]/16}`)&&!keys.includes(chunkKey))keys.push(chunkKey);
       for(const chunkKey of keys) {
         const [cx,cy,cz]=chunkKey.split(',').map(Number),cells=this.voxels.chunks.get(chunkKey)!;
-        for(let i=0;i<4096;i++){const id=cells[i],block=this.assets.manifest.blocks[id];if(!block)continue;
-          if(block.solid||block.fluid){const cell=i&255,y=cy*16+(i>>8),top=y+(block.fluid?1:Math.max(0,...block.collision.map(box=>box.to[1])));surface[cell]=Math.max(surface[cell],top);rainSurface[cell]=Math.max(rainSurface[cell],y+1);}
-          if(!/door$/.test(block.name))continue;
+        for(let i=0;i<4096;i++){const id=cells[i];if(!id)continue;const height=this.surfaceHeights[id];
+          if(height>=0){const cell=i&255,y=cy*16+(i>>8),top=y+height;surface[cell]=Math.max(surface[cell],top);rainSurface[cell]=Math.max(rainSurface[cell],y+1);}
+          if(!this.doors.has(id))continue;
           const position:Vec3=[cx*16+(i&15),cy*16+(i>>8),cz*16+((i>>4)&15)],door=this.door(id,this.light(...position));door.position.set(...position);group.add(door);this.doorMeshes.set(position.join(','),door);
         }
       }
@@ -218,11 +232,11 @@ export class World {
   update(position:readonly number[],radius=this.radius) {
     if(this.disposed||this.error)return;this.center=[position[0],position[1],position[2]];
     const deadline=performance.now()+4;while(this.ready.length){this.rebuildSection(this.ready.shift()!);if(performance.now()>deadline)break;}this.pumpEdits();
-    const wanted=new Set(this.nearby(radius));
+    const wanted=this.nearby(radius);
     for(const key of wanted){if(this.pending.size>=4)break;if(!this.loaded.has(key)&&!this.pending.has(key))void this.load(key).catch(e=>{if(!this.disposed&&!this.error){this.error=String(e);this.controller.abort();}});}
     const cx=Math.floor(position[0]/16),cz=Math.floor(position[2]/16);
     for(const [key,value] of this.loaded) {
-      const [x,z]=key.split(',').map(Number),distance=Math.hypot(x-cx,z-cz);value.group.visible=distance<=this.radius+.5;
+      const [x,,z]=this.columns.get(key)!.origin,distance=Math.hypot(x/16-cx,z/16-cz);value.group.visible=distance<=this.radius+.5;
       if(distance>this.radius+2){this.root.remove(value.group);this.release(value.group);for(const chunk of value.keys){this.voxels.chunks.delete(chunk);this.lights.chunks.delete(chunk);}this.loaded.delete(key);this.revision++;}
     }
   }
